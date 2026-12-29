@@ -2,9 +2,12 @@
 import * as T from 'three';
 import terrain from '../data/terrain.json';
 import { Build, random } from '../render/kit.ts';
-import { finish, material, patch } from '../render/materials.ts';
+import { finish, material, patch, type Finish } from '../render/materials.ts';
+import { casts } from '../render/lamps.ts';
+import { measured } from '../render/probes.ts';
 import { quay, waterLevel } from '../site.ts';
 import { solid } from '../render/walk.ts';
+import { paintSoil, rough, rut } from './soil.ts';
 
 type Grid = { x0: number; z0: number; s: number; nx: number; nz: number; h: number[] };
 const { near, far, shore, shoreFar } = terrain as Record<string, Grid>;
@@ -70,14 +73,32 @@ function sheet(x0: number, x1: number, z0: number, z1: number, s: number, hole?:
   g.setAttribute('color', new T.BufferAttribute(col, 3));
   return g;
 }
+// A bed of stones or slabs that sinks and rises a little; its rims dive under the earth beside it
+function bed(x0: number, x1: number, z0: number, z1: number, s: number, h: (x: number, z: number) => number, f: Finish) {
+  const nx = Math.round((x1 - x0) / s),
+    nz = Math.round((z1 - z0) / s),
+    g = new T.PlaneGeometry(x1 - x0, z1 - z0, nx, nz).rotateX(-Math.PI / 2).translate((x0 + x1) / 2, 0, (z0 + z1) / 2),
+    p = g.attributes.position as T.BufferAttribute;
+  for (let i = 0; i < p.count; ++i) p.setY(i, h(p.getX(i), p.getZ(i)));
+  g.computeVertexNormals();
+  g.setAttribute('color', new T.BufferAttribute(new Float32Array(p.count * 3).fill(1), 3));
+  const m = new T.Mesh(g, material(f));
+  m.receiveShadow = true;
+  m.renderOrder = 4;
+  for (const l of [1, casts, measured]) m.layers.enable(l);
+  return m;
+}
+const { smoothstep } = T.MathUtils;
 export function ground(): T.Object3D {
+  paintSoil();
   const all = new T.Group();
   const earth = (material(finish.earth) as T.MeshStandardMaterial).clone();
   patch(earth, { ...finish.earth, key: 'land', colour: 'if(vWP.y>1.5)pool=0.;{float g=smoothstep(1.2,4.,vWP.y)*smoothstep(.30,.62,n3(vWP*.021)*.6+n3(vWP*.09)*.4);diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.50,.60,.30),g);float sc=smoothstep(.56,.66,n3(vWP*.055+3.)*.6+n3(vWP*.31)*.4)*smoothstep(6.,22.,vWP.y);diffuseColor.rgb*=mix(vec3(1.),vec3(.30,.36,.20),sc);}' });
   const add = (g: T.BufferGeometry, m: T.Material, shadow = true) => {
     const mesh = new T.Mesh(g, m);
     mesh.receiveShadow = shadow;
-    mesh.layers.enable(1);
+    mesh.renderOrder = 5;
+    for (const l of [1, measured]) mesh.layers.enable(l);
     all.add(mesh);
     return mesh;
   };
@@ -86,24 +107,38 @@ export function ground(): T.Object3D {
   add(sheet(-500, 700, -350, 750, 10, yard), earth);
   add(sheet(-1300, 1700, -800, 1400, 25, [-500, 700, -350, 750]), earth, false);
   add(sheet(-5000, 4000, -2400, 4200, 100, [-1300, 1700, -800, 1400]), earth, false);
-  const y = new T.PlaneGeometry(340, 160, 170, 160).rotateX(-Math.PI / 2).translate(-70, 0, -20);
   // Low unevenness of the yard; the paved strip and the building stay level
-  const p = y.attributes.position as T.BufferAttribute,
-    uv = y.attributes.uv as T.BufferAttribute;
   const wave = (x: number, z: number) => Math.sin(x * 0.31 + Math.sin(z * 0.23) * 2) * Math.sin(z * 0.41 + x * 0.09) * 0.05 + Math.sin(x * 1.1 + z * 0.7) * 0.018;
-  for (let i = 0; i < p.count; ++i) {
-    const x = p.getX(i),
-      z = p.getZ(i),
-      in1 = T.MathUtils.smoothstep(z, 1.2, 4) * (1 - T.MathUtils.smoothstep(z, quay.apron - 2.5, quay.apron - 0.4)) + T.MathUtils.smoothstep(-z, 66, 70);
-    let h = -0.03 + wave(x, z) * in1;
+  const height = (x: number, z: number) => {
+    const in1 = T.MathUtils.smoothstep(z, 1.2, 4) * (1 - T.MathUtils.smoothstep(z, quay.apron - 2.5, quay.apron - 0.4)) + T.MathUtils.smoothstep(-z, 66, 70);
+    let h = -0.03 + (wave(x, z) + (rough(x * 0.7, z * 0.7) - 0.5) * 0.09 + (z > 3 && z < quay.apron ? rut(x, z) : 0)) * in1;
     if (z > quay.apron + 1 && x > quay.east - 1 && x < quay.west + 1) h = z > quay.edge - 0.6 ? -4.5 : -0.6;
     if (x < quay.east || x > quay.west) h = Math.min(h, landAt(x, z) + (z > 30 ? -0.4 : 0));
-    p.setY(i, h);
-    uv.setXY(i, x, z);
+    return h;
+  };
+  // In tiles, so that only those in view are drawn: fine where one walks, coarse behind the buildings and under water,
+  // and none beneath the floor of the hall
+  const tile = (x0: number, x1: number, z0: number, z1: number, s: number) => {
+    const g = new T.PlaneGeometry(x1 - x0, z1 - z0, Math.round((x1 - x0) / s), Math.round((z1 - z0) / s)).rotateX(-Math.PI / 2).translate((x0 + x1) / 2, 0, (z0 + z1) / 2),
+      p = g.attributes.position as T.BufferAttribute,
+      n = g.attributes.normal as T.BufferAttribute,
+      uv = g.attributes.uv as T.BufferAttribute,
+      v = new T.Vector3();
+    for (let i = 0; i < p.count; ++i) {
+      const x = p.getX(i),
+        z = p.getZ(i);
+      p.setY(i, height(x, z));
+      v.set(height(x - s, z) - height(x + s, z), 2 * s, height(x, z - s) - height(x, z + s)).normalize();
+      n.setXYZ(i, v.x, v.y, v.z);
+      uv.setXY(i, x, z);
+    }
+    g.setAttribute('color', new T.BufferAttribute(new Float32Array(p.count * 3).fill(1), 3));
+    add(g, material(finish.earth));
+  };
+  for (let x = -240; x < 100; x += 20) {
+    for (const z of [0, 10]) tile(x, x + 20, z, z + 10, 0.25);
+    for (let z = -100; z < 60; z += 20) if ((z < 0 || z >= 20) && !(x >= -60 && x < 60 && z >= -60 && z < 0)) tile(x, x + 20, z, z + 20, 1);
   }
-  y.computeVertexNormals();
-  y.setAttribute('color', new T.BufferAttribute(new Float32Array(p.count * 3).fill(1), 3));
-  add(y, material(finish.earth));
 
   const b = new Build('Quay'),
     { edge, apron, west, east } = quay,
@@ -111,7 +146,7 @@ export function ground(): T.Object3D {
     long = west - east,
     r = random(7);
   // paved apron
-  b.box(long, 0.5, edge - apron - 0.55, finish.slabs, { at: [mid, -0.25, (edge + apron - 0.55) / 2] });
+  all.add(bed(east, west, apron - 0.6, edge - 0.6, 0.25, (x, z) => (rough(x * 0.35, z * 0.35) - 0.5) * 0.05 * smoothstep(z, apron, apron + 2) * (1 - smoothstep(z, edge - 1.6, edge - 0.7)) - 0.13 * smoothstep(-z + (rough(x * 1.3, z * 1.3) - 0.5) * 1.6, -apron - 0.6, -apron + 0.6), finish.slabs));
   // coping stones along the water, each a little out of line
   for (let x = east; x < west; ) {
     const w = Math.min(1.3 + r() * 0.9, west - x);
@@ -125,8 +160,11 @@ export function ground(): T.Object3D {
   // weed and slime at the water line
   b.box(long - 0.3, 0.42, 0.05, finish.earth, { at: [mid, waterLevel + 0.12, edge - 0.125], tint: 0x4d5a30 });
   // road of setts from the gate to the water, and along the front of the buildings
-  b.box(9, 0.3, apron - 1, finish.cobble, { at: [0, -0.125, apron / 2] });
-  b.box(300, 0.3, 3.2, finish.cobble, { at: [-70, -0.135, 2.2] });
+  const sag = (x: number, z: number) => (rough(x * 0.6 + 20, z * 0.6) - 0.5) * 0.07 + (rough(x * 1.9, z * 1.9 + 8) - 0.5) * 0.025;
+  all.add(
+    bed(-5, 5, 0.1, apron + 0.4, 0.125, (x, z) => 0.035 + sag(x, z) * smoothstep(z, 0.4, 1.6) + 0.02 * Math.cos(x * 0.6) - 0.16 * smoothstep(Math.abs(x) + (rough(x * 1.5, z * 1.5) - 0.5) * 1.5, 3.9, 4.9) - 0.16 * smoothstep(z + (rough(x * 1.5, z * 1.5) - 0.5) * 1.2, apron - 0.9, apron + 0.2), finish.cobble),
+    bed(-220, 80, 0.1, 4.2, 0.2, (x, z) => 0.012 + sag(x, z) * smoothstep(z, 0.4, 1.4) - 0.16 * smoothstep(z + (rough(x * 1.2, z * 1.2) - 0.5) * 1.9, 3.0, 4.1) - (Math.abs(x) < 4.4 ? 0.2 : 0), finish.cobble),
+  );
   // iron mooring bollards and rings
   for (let x = east + 8; x < west; x += 14) {
     b.lathe([[0, 0], [0.24, 0], [0.24, 0.06], [0.15, 0.12], [0.13, 0.42], [0.21, 0.5], [0.22, 0.58], [0.14, 0.66], [0, 0.68]], finish.iron, { at: [x, 0.02, edge - 0.75], uv: 'keep', uvScale: 0.5 }, 18);

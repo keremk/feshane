@@ -1,256 +1,306 @@
-// Inside the weaving hall: racks of rifles, field guns, machine guns, shells and chests under the iron columns,
-// and at the far end the looms of the factory, silent under their sheets.
+// Inside the weaving hall. The store was filled in a hurry in the winter of the armistice and nobody has put it in order
+// since: racks that gave way, rifles in heaps, guns pushed in as they came, chests broken open to be counted. Armstrong
+// found the arms in such a depot rusting, "piled in heaps". At the far end stand the looms of the factory.
 import * as T from 'three';
-import { Build, ball, matrix, random, ring, type V3 } from '../render/kit.ts';
-import { finish, patch, shared } from '../render/materials.ts';
+import { Build, matrix, random, type V3 } from '../render/kit.ts';
+import { finish, shared } from '../render/materials.ts';
+import { Stock } from '../render/models.ts';
 import { solid, solidTurned } from '../render/walk.ts';
 import type { Context } from '../world.ts';
-import { crate, draped, gun, lashed, many, maxim, rifle, rifleRack, shell } from './arms.ts';
 import { hang } from './parts.ts';
 import { bayX, bayZ, columnsX, columnsZ } from './hall.ts';
 import { board } from './yard.ts';
 
+const { PI } = Math;
 export function depot(c: Context) {
   const all = new T.Group(),
-    near = new T.Group(),
-    deep = new T.Group(),
     b = new Build('Depot'),
     r = random(1921),
-    quiet = { reflect: false };
-  all.add(near, deep);
+    near = new Stock({ inside: true }),
+    deep = new Stock({ inside: true }),
+    // straw, paper, cartridges: gone from a few steps away, and too thin to throw shadows
+    litter = new Stock({ inside: true, cast: false, far: [2.2, 7], end: 26 });
   const row = (i: number) => columnsZ[i],
-    mid = (i: number) => 2.62 + bayX * (i + 0.5);
+    mid = (i: number) => 2.62 + bayX * (i + 0.5),
+    j = (k: number) => (r() - 0.5) * 2 * k,
+    pick = <A>(list: readonly A[]) => list[Math.floor(r() * list.length)],
+    old = () => new T.Color().setHSL(0.07 + r() * 0.04, 0.12 + r() * 0.2, 0.62 + r() * 0.26);
 
-  // Rifles: three double lines of racks to the right of the nave
-  const arm = new Build('Rifle'),
-    rack = new Build('Rack'),
-    arms: T.Matrix4[] = [],
-    racks: T.Matrix4[] = [],
-    n = 18,
-    long = n * 0.115 + 0.1;
-  rifle(arm);
-  rifleRack(rack, n);
-  for (let l = 0; l < 3; ++l) for (let k = 0; k < 5; ++k) for (let q = 0; q < 2; ++q) for (const s of [-1, 1]) {
-    const z = row(k) - 1.42 - q * 2.36,
-      m = matrix({ at: [mid(l) + s * 0.2, 0, z], turn: [0, (s * Math.PI) / 2, 0] });
-    racks.push(m);
+  // --- Rifles
+  // One that lies: "along" is the way the muzzle points, "up" how much it rises, "roll" the side it lies on
+  const lying = (x: number, y: number, z: number, along: number, up = 0, roll = r() < 0.7 ? PI / 2 : -PI / 2) =>
+    matrix({ at: [x, y, z], turn: [PI / 2 - up, along, 0] }).multiply(matrix({ turn: [0, roll + j(0.25), 0] })).multiply(matrix({ at: [0, -0.62, 0] }));
+  const heap = (x: number, z: number, n: number, wide: number, along: number, high: number) => {
     for (let i = 0; i < n; ++i) {
-      if (r() < 0.07) continue;
-      arms.push(m.clone().multiply(matrix({ at: [(i - (n - 1) / 2) * 0.115, 0.12, 0.05 + r() * 0.012], turn: [-0.11 - r() * 0.02, (r() - 0.5) * 0.3, (r() - 0.5) * 0.03] })));
+      const k = i / n,
+        q = Math.sqrt(r()) * wide * (1 - k * 0.55),
+        a = r() * PI * 2;
+      near.put('rifle', lying(x + Math.cos(a) * q, 0.035 + k * high + r() * 0.03, z + Math.sin(a) * q * 0.7, along + j(0.35 + k * 0.5) + (r() < 0.3 ? PI : 0), j(0.05) + (k > 0.3 ? j(0.14) : 0)), old());
     }
-    if (s > 0) solid(mid(l) - 0.55, mid(l) + 0.55, z - long / 2, z + long / 2, 1.3);
+  };
+  // Leaning in a rack: the barrel in its notch, the butt forward
+  const upright = (m: T.Matrix4, i: number, slack: number) =>
+    m.clone().multiply(matrix({ at: [(i - 8.5) * 0.115 + j(0.006), 0.128, -0.004 + r() * 0.02], turn: [-0.1 - r() * 0.012, 0, j(slack)] })).multiply(matrix({ turn: [0, PI + j(0.22), 0] }));
+  for (let l = 0; l < 3; ++l) for (let k = 0; k < 5; ++k) for (let q = 0; q < 2; ++q) for (const s of [-1, 1]) {
+    const x = mid(l) + s * 0.23 + j(0.05),
+      z = row(k) - 1.42 - q * 2.42,
+      fate = l === 0 && k === 0 && q === 0 ? 0 : l === 1 && k === 0 && q === 1 && s < 0 ? 0.8 : r();
+    if (fate < 0.66) {
+      const m = matrix({ at: [x, 0, z + j(0.08)], turn: [j(0.012), (s * PI) / 2 + j(0.05), 0] }),
+        full = fate < 0.12 ? 0.98 : 0.35 + r() * 0.6;
+      near.put('rack', m, old());
+      for (let i = 0; i < 18; ++i) if (r() < full) near.put('rifle', upright(m, i, 0.018), old());
+      // a few more leant against those in front
+      if (r() < 0.45) for (let i = 0, n = 2 + r() * 5; i < n; ++i) near.put('rifle', matrix({ at: [x + s * (0.42 + r() * 0.1), 0.004, z - 0.9 + r() * 1.8], turn: [0, s * PI * 0.5 + j(0.2), 0] }).multiply(matrix({ turn: [-0.3 - r() * 0.05, 0, j(0.1)] })).multiply(matrix({ turn: [0, PI + j(0.6), 0] })), old());
+    } else if (fate < 0.76) {
+      // the rail broke, and they slid down
+      const m = matrix({ at: [x, 0, z], turn: [0, (s * PI) / 2 + j(0.1), 0] });
+      near.put('rackb', m, old());
+      for (let i = 0; i < 9; ++i) near.put('rifle', upright(m, i, 0.05), old());
+      heap(x + s * 0.55, z - 0.5, 9, 0.5, j(0.5), 0.1);
+    } else if (fate < 0.86) {
+      // this one fell on its face
+      near.put('rack', matrix({ at: [x + s * 0.35, 0.17, z], turn: [1.42 + j(0.05), (s * PI) / 2 + j(0.25), 0] }), old());
+      heap(x + s * 0.95, z, 20, 0.62, (s * PI) / 2, 0.2);
+    } else if (fate < 0.94) {
+      heap(x + s * 0.2, z, 34, 0.7, PI / 2 + j(0.4), 0.42);
+      if (r() < 0.6) litter.put(`wreck${Math.floor(r() * 3)}`, { at: [x + s * 0.7, 0, z + j(0.5)], turn: [0, r() * 6, 0] }, old());
+    }
+    if (s > 0) solid(mid(l) - 0.6, mid(l) + 0.6, z - 1.15, z + 1.15, 1.3);
   }
-  near.add(arm.instances(arms, quiet), rack.instances(racks, quiet));
+  // rifles set against the columns, forgotten there
+  for (const [i, k, n] of [[12, 0, 3], [13, 1, 5], [12, 2, 4], [14, 0, 2], [13, 3, 6], [11, 2, 2], [10, 1, 3]] as const)
+    for (let q = 0; q < n; ++q) {
+      const a = 0.6 + q * 0.42 + j(0.12);
+      near.put('rifle', matrix({ at: [columnsX[i] + Math.sin(a) * 0.36, 0.004, row(k) + Math.cos(a) * 0.36], turn: [0, a, 0] }).multiply(matrix({ turn: [-0.24 - r() * 0.04, 0, j(0.06)] })).multiply(matrix({ turn: [0, PI + j(0.8), 0] })), old());
+    }
+  heap(7.75, -10.4, 26, 0.75, 0.5, 0.26);
+  heap(3.6, -15.2, 14, 0.6, 1.1, 0.12);
+  heap(8.1, -20.4, 40, 0.9, 1.4, 0.5);
+  heap(13.0, -8.9, 30, 0.8, -0.3, 0.36);
+  for (const [x, z] of [[7.75, -10.4], [8.1, -20.4], [13, -8.9]]) solid(x - 0.6, x + 0.6, z - 0.5, z + 0.5, 0.4);
 
-  // Field guns in two lines to the left
-  const g = new Build('Gun');
-  gun(g, true);
-  const guns = many(10, (i) => ({ at: [-mid(i < 5 ? 0 : 1) - 0.1, 0, row(i % 5) - 2.7] as V3, turn: [0, Math.PI / 2 + (r() - 0.5) * 0.05, 0] as V3 }));
-  all.add(g.instances(guns, quiet));
-  for (let i = 0; i < 10; ++i) solid(-mid(i < 5 ? 0 : 1) - 1.9, -mid(i < 5 ? 0 : 1) + 1.7, row(i % 5) - 3.6, row(i % 5) - 1.8, 1.4);
+  // --- Field guns, pushed in as they came
+  const guns: [number, number, number, string, number?][] = [
+    [-5.0, -8.0, 1.32, 'gun'], [-5.7, -13.1, 1.78, 'gun', 1], [-4.95, -18.7, 1.16, 'gun'], [-5.6, -23.9, -1.32, 'gun'], [-5.2, -29.1, 1.66, 'gun'],
+    [-10.5, -7.5, 2.02, 'gun'], [-10.7, -13.9, 1.12, 'gunb'], [-10.3, -18.4, -1.72, 'gun'], [-11.1, -24.2, 1.5, 'gun', 1], [-10.2, -29.6, 0.86, 'gun'],
+  ];
+  for (const [x, z, t, kind, cover] of guns) {
+    const m = kind === 'gunb' ? matrix({ at: [x, 0, z], turn: [0.02, t, 0] }).multiply(matrix({ at: [0, 0.03, 0], turn: [0, 0, -0.4] })).multiply(matrix({ at: [0.0, -0.3, 0] })) : matrix({ at: [x, 0, z], turn: [j(0.02), t, j(0.012)] });
+    near.put(kind, m, old());
+    if (cover) near.put('overgun', matrix({ at: [x, 0.02, z], turn: [0, t, 0] }), 0x8d8468);
+    solidTurned(x, z, 1.85, 3.7, t, 1.4);
+  }
+  // the wheel that came off, barrels on battens, spare wheels against the columns
+  near.put('wheel', { at: [-9.0, 0.07, -15.4], turn: [0, 0.4, PI / 2 - 0.06] }).put('chest', { at: [-11.35, 0, -14.5], turn: [0, 0.5, 0] }, 0x9a8a70);
+  for (const [i, k, a] of [[11, 1, 0.5], [10, 2, 2.4], [9, 0, 1.2], [10, 4, -0.7]] as const) near.put('wheel', matrix({ at: [columnsX[i] + Math.cos(a) * 0.4, 0.63, row(k) - Math.sin(a) * 0.4], turn: [0, a, 0] }).multiply(matrix({ turn: [r() * 3, 0, 0.24] })), old());
+  for (let i = 0; i < 5; ++i) near.put('tube', { at: [-8.0 + j(0.05) + (i % 3) * 0.31, i > 2 ? 0.24 : 0.07, -19.4 + j(0.25)], turn: [0, j(0.09), 0] }, old());
+  for (const z of [-20.2, -18.6]) b.box(1.5, 0.07, 0.11, finish.timberIn, { at: [-7.7, 0.035, z], turn: [0, 0.05, 0], tint: 0x7d6a4e });
+  solid(-8.4, -6.9, -20.0, -17.5, 0.5);
+  near.put('chain', { at: [-3.5, 0, -10.2], turn: [0, 1, 0] }).put('chain', { at: [-8.6, 0, -9.9], turn: [0, 2.2, 0] }).put('coil', { at: [-3.4, 0, -21.6], turn: [0, 2, 0] }, 0xb0a48a).put('coil', { at: [-7.6, 0, -26.2], turn: [0, 4, 0], scale: 0.9 }, 0x9c9078);
+  near.put('heapA', { at: [-7.9, 0, -11.9], turn: [0, 0.6, 0] }, 0x877d63).put('heapB', { at: [-3.1, 0, -16.5], turn: [0, 2.6, 0] }, 0x7b7358).put('heapB', { at: [2.35, 0, -7.4], turn: [0, 1.4, 0] }, 0x857c66);
 
-  // Machine guns on battens
-  const mg = new Build('MG 08');
-  maxim(mg);
-  near.add(mg.instances(many(16, (i) => ({ at: [-mid(2) - 0.9 + (i % 2) * 1.9, 0.1, row(0) - 1 - Math.floor(i / 2) * 1.45] as V3, turn: [0, Math.PI / 2 + (r() - 0.5) * 0.06, 0] as V3 })), quiet));
-  for (const x of [-mid(2) - 1.35, -mid(2) - 0.4, -mid(2) + 0.55, -mid(2) + 1.5]) b.box(0.12, 0.1, 12.4, finish.timberIn, { at: [x, 0.05, row(0) - 6.1], tint: 0x7d6a4e });
-  solid(-mid(2) - 1.9, -mid(2) + 1.9, row(0) - 12.2, row(0) - 0.4, 0.8);
+  // --- Machine guns, thrown together in one corner
+  for (let i = 0; i < 17; ++i) {
+    const x = -mid(2) - 1.5 + (i % 3) * 1.45 + j(0.2),
+      z = row(0) - 1.2 - Math.floor(i / 3) * 1.75 + j(0.25),
+      way = r();
+    if (way < 0.66) near.put('maxim', { at: [x, 0, z], turn: [0, PI / 2 + j(0.5) + (way < 0.12 ? PI : 0), 0] }, old());
+    else near.put('maxim', matrix({ at: [x, 0.24, z], turn: [0, r() * 6, 0] }).multiply(matrix({ turn: [0, 0, way < 0.84 ? 1.42 : -1.5] })), old());
+  }
+  near.put('maxim', matrix({ at: [-mid(2) - 0.6, 0.47, row(0) - 5.1], turn: [0.1, 0.7, 0.18] }), old());
+  solid(-mid(2) - 2.1, -mid(2) + 2, row(0) - 11.3, row(0) - 0.7, 0.8);
 
-  // Chests of rifles and cartridges, stacked as high as a man reaches
-  const long1 = new Build('Chest'),
-    small = new Build('Box'),
-    L: T.Matrix4[] = [],
-    S: T.Matrix4[] = [];
-  crate(long1, 1.36, 0.3, 0.44, 0x9b8560);
-  crate(small, 0.52, 0.24, 0.32, 0x93805d, true, false);
-  const pile = (x: number, z: number, nx: number, ny: number, nz: number, big = true, turn = 0) => {
-    const [w, h, d] = big ? [1.42, 0.316, 0.49] : [0.58, 0.256, 0.37],
-      m = matrix({ at: [x, 0, z], turn: [0, turn, 0] });
-    for (let k = 0; k < ny; ++k) for (let i = 0; i < nx; ++i) for (let j = 0; j < nz; ++j) {
-      if (k >= ny - 2 && r() < 0.28 * (k - ny + 3)) continue;
-      // hidden boxes in the middle are not made
-      if (i > 0 && i < nx - 1 && j > 0 && j < nz - 1 && k < ny - 3) continue;
-      (big ? L : S).push(m.clone().multiply(matrix({ at: [(i - (nx - 1) / 2) * w + (r() - 0.5) * 0.05, k * h, (j - (nz - 1) / 2) * d + (r() - 0.5) * 0.04], turn: [0, (r() - 0.5) * 0.07, 0] })));
+  // --- Chests, stacked as high as one reaches, by people who did not care
+  const stack = (s: Stock, kind: 'chest' | 'crate', x: number, z: number, nx: number, ny: number, nz: number, turn = 0) => {
+    const [w, h, d] = kind === 'chest' ? [1.29, 0.462, 0.56] : [0.87, 0.334, 0.44],
+      m = matrix({ at: [x, 0, z], turn: [0, turn, 0] }),
+      wood = new T.Color().setHSL(0.085, 0.16, 0.6 + r() * 0.2);
+    for (let i = 0; i < nx; ++i) for (let q = 0; q < nz; ++q) {
+      const top = Math.max(1, ny - Math.floor(r() * r() * 4));
+      let dx = j(0.05),
+        dz = j(0.04),
+        t = j(0.05);
+      for (let k = 0; k < top; ++k) {
+        dx += j(0.03);
+        dz += j(0.025);
+        t += j(0.05);
+        const last = k === top - 1,
+          hidden = i > 0 && i < nx - 1 && q > 0 && q < nz - 1 && k < ny - 4,
+          p = m.clone().multiply(matrix({ at: [(i - (nx - 1) / 2) * w + dx, k * h, (q - (nz - 1) / 2) * d + dz], turn: [0, t + (last && r() < 0.3 ? j(0.5) : 0) + (r() < 0.5 ? PI : 0), 0] }));
+        if (hidden) continue;
+        if (last && r() < 0.16) {
+          s.put(kind === 'chest' ? 'chestopen' : 'tray', p, wood);
+          if (r() < 0.6) s.put(kind === 'chest' ? 'chestlid' : 'lid', p.clone().multiply(matrix({ at: [0.1, h - 0.03, d * 0.5], turn: [0.9 + j(0.2), 0, 0] })), wood);
+        } else s.put(kind, p, wood);
+      }
     }
     solidTurned(x, z, nx * w, nz * d, turn, ny * h);
   };
-  for (let l = 0; l < 4; ++l) for (let k = 5; k < 10; ++k) {
-    const z = row(k) - bayZ / 2;
-    if (r() < 0.82) pile(mid(l), z, 2, 5 + Math.floor(r() * 5), 6);
-    if (r() < 0.82) pile(-mid(l), z, 5, 5 + Math.floor(r() * 5), 8, false);
-  }
-  for (let l = 3; l < 6; ++l) for (let k = 0; k < 5; ++k) if (r() < 0.75) pile(-mid(l), row(k) - 2.6, r() < 0.5 ? 2 : 1, 4 + Math.floor(r() * 6), 6);
-  for (let l = 3; l < 5; ++l) for (let k = 0; k < 5; ++k) if (r() < 0.7) pile(mid(l), row(k) - 2.6, 5, 4 + Math.floor(r() * 5), 7, false);
-  // what the raiders have already carried to the door
-  pile(4.7, -2.6, 1, 3, 3, true, 0.1);
-  pile(-4.4, -2.9, 2, 3, 3, true, -0.05);
-  pile(7.6, -2.4, 4, 4, 3, false, 0.06);
-  L.push(matrix({ at: [1.4, 0, -4.4], turn: [0, 1.2, 0] }), matrix({ at: [-1.5, 0, -7.6], turn: [0, 1.75, 0] }));
-  // four blocks, so those behind the camera are not drawn
-  const part = (list: T.Matrix4[], f: (m: T.Matrix4[]) => T.Object3D) => {
-    const q: T.Matrix4[][] = [[], [], [], []];
-    for (const m of list) q[(m.elements[12] > 0 ? 1 : 0) + (m.elements[14] < -30 ? 2 : 0)].push(m);
-    for (const m of q) deep.add(f(m));
-  };
-  part(L, (m) => long1.instances(m, quiet));
-  part(S, (m) => small.instances(m, quiet));
-
-  // Heavy shells on end
-  const s1 = new Build('Shell'),
-    P: T.Matrix4[] = [];
-  shell(s1, 0.15);
-  for (const [x0, z0, nx, nz] of [[-mid(3) - 1.6, -2.0, 16, 4], [mid(3) - 1.8, -2.0, 18, 4], [-36, -2.2, 24, 5], [34, -2.2, 24, 5]] as const) {
-    for (let i = 0; i < nx; ++i) for (let j = 0; j < nz; ++j) if (r() > 0.05) P.push(matrix({ at: [x0 + i * 0.19 + (r() - 0.5) * 0.02, 0.05, z0 - j * 0.19 + (r() - 0.5) * 0.02], turn: [0, r() * 6, 0] }));
-    b.box(nx * 0.19 + 0.2, 0.05, nz * 0.19 + 0.2, finish.boardsIn, { at: [x0 + (nx - 1) * 0.095, 0.025, z0 - (nz - 1) * 0.095], tint: 0x7d6a4e });
-    solid(x0 - 0.2, x0 + nx * 0.19, z0 - nz * 0.19, z0 + 0.2, 0.7);
-  }
-  all.add(s1.instances(P, quiet));
-
-  // Looms under sheets, two forms repeated
-  for (const [k, seed] of [[0, 5], [1, 8]] as const) {
-    const loom = new Build('Loom'),
-      q = random(seed),
-      at: T.Matrix4[] = [];
-    draped(loom, 2.5, 1.7, 1.35 + k * 0.14, finish.clothIn, k ? 0x8d8776 : 0x9c9580, q, 0.8);
-    lashed(loom, 2.5, 1.7, 1.35 + k * 0.14, 2);
-    for (const x of [-1.1, 1.1]) for (const z of [-0.7, 0.7]) loom.box(0.09, 0.4, 0.09, finish.ironIn, { at: [x, 0.2, z] });
-    for (let l = 5; l < 12; ++l) for (let j = 0; j < 20; ++j) if ((l + j) % 2 === k) {
-      const x = mid(l),
-        z = row(0) - 1.3 - Math.floor(j / 2) * bayZ - (j % 2) * 2.5;
-      if (z < -61 || (l === 11 && z < -28 && z > -36)) continue;
-      at.push(matrix({ at: [x, 0, z], turn: [0, (j % 3) * Math.PI, 0] }));
-      solid(x - 1.35, x + 1.35, z - 0.95, z + 0.95, 1.4);
-    }
-    deep.add(loom.instances(at, quiet));
-  }
-  // Bales of cloth for uniforms at the other end
-  for (let l = 6; l < 12; ++l) for (let k = 0; k < 10; ++k) {
-    if (r() < 0.4 || (l === 11 && k > 3 && k < 7)) continue;
-    const x = -mid(l),
-      z = row(k) - 2.6,
-      h = 1 + r() * 1.4;
-    if (r() < 0.5) {
-      b.within({ at: [x, 0, z], turn: [0, (r() - 0.5) * 0.1, 0] }, () => {
-        draped(b, 3, 2.6, h, finish.clothIn, [0x6d6448, 0x5a563d, 0x7a7462][Math.floor(r() * 3)], r);
-        lashed(b, 3, 2.6, h, 3);
-      });
-      solid(x - 1.6, x + 1.6, z - 1.4, z + 1.4, h);
+  for (let l = 0; l < 4; ++l) for (let k = 5; k < 10; ++k) for (const s of [-1, 1]) {
+    const x = s * mid(l) + j(0.25),
+      z = row(k) - bayZ / 2 + j(0.2),
+      f = r();
+    if (f < 0.3) stack(deep, 'chest', x, z, 2, 3 + Math.floor(r() * 4), 5, j(0.08));
+    else if (f < 0.6) stack(deep, 'crate', x, z, 3 + Math.floor(r() * 2), 3 + Math.floor(r() * 5), 5, j(0.1));
+    else if (f < 0.76) (deep.put(pick(['pileA', 'pileB'] as const), { at: [x, 0, z], turn: [0, j(0.3) + (r() < 0.5 ? PI : 0), 0] }, pick([0x8a8064, 0x77704f, 0x959078])), solidTurned(x, z, 3.2, 2.4, 0, 1.5));
+    else if (f < 0.88) {
+      // one stack has come down
+      for (let i = 0; i < 9; ++i) deep.put(r() < 0.5 ? 'crate' : 'tray', matrix({ at: [x + j(1.5), 0.18 + (i > 5 ? 0.2 : 0), z + j(1.1)], turn: [j(0.5), r() * 6, j(0.6)] }).multiply(matrix({ at: [0, -0.17, 0] })), old());
+      deep.put('wreck2', { at: [x, 0, z + 1.1], turn: [0, r() * 6, 0] }, old()).put('wreck0', { at: [x - 1.2, 0, z - 0.7], turn: [0, r() * 6, 0] }, old());
+      solid(x - 1.6, x + 1.6, z - 1.2, z + 1.2, 0.6);
     } else {
-      for (let j = 0; j < 9; ++j) b.box(0.95, 0.5, 0.75, finish.sack, { at: [x - 1 + (j % 3), 0.26 + Math.floor(j / 6) * 0.51, z - 0.4 + (Math.floor(j / 3) % 2) * 0.8], turn: [0, (r() - 0.5) * 0.08, 0], tint: 0xb8a98a }, 0.08);
-      solid(x - 1.5, x + 1.5, z - 0.8, z + 0.8, 1);
+      for (let i = 0; i < 7; ++i) deep.put(pick(['barrel', 'barrelb', 'cask'] as const), { at: [x - 1.4 + (i % 3) * 0.8 + j(0.1), 0, z - 0.7 + Math.floor(i / 3) * 0.8 + j(0.1)], turn: [0, r() * 6, 0], scale: 0.85 }, 0xb8ab98);
+      solid(x - 1.8, x + 1.2, z - 1.1, z + 1.3, 0.9);
     }
   }
+  for (let l = 3; l < 6; ++l) for (let k = 0; k < 5; ++k) if (r() < 0.75) stack(deep, r() < 0.5 ? 'chest' : 'crate', -mid(l) + j(0.3), row(k) - 2.6, 2, 2 + Math.floor(r() * 5), 5, j(0.1));
+  for (let l = 3; l < 5; ++l) for (let k = 0; k < 5; ++k) if (r() < 0.7) stack(deep, 'crate', mid(l) + j(0.3), row(k) - 2.6, 3, 2 + Math.floor(r() * 5), 5, j(0.12));
+  // what the raiders have already carried to the door
+  stack(near, 'chest', 4.7, -2.5, 1, 2, 3, 0.16);
+  stack(near, 'chest', -4.4, -2.7, 1, 3, 2, -0.12);
+  stack(near, 'crate', 7.7, -2.3, 3, 3, 2, 0.08);
+  // opened on the floor, to see what is inside
+  near.put('chestopen', { at: [1.75, 0, -5.5], turn: [0, 1.25, 0] }, 0xaa9c84).put('chestlid', { at: [2.42, 0.03, -4.6], turn: [0.03, 0.6, 0] }, 0xaa9c84);
+  for (let i = 0; i < 6; ++i) near.put('rifle', lying(1.75 + j(0.05), 0.3 + i * 0.035, -5.5 + j(0.08), 1.25 + PI / 2 + j(0.04), 0), old());
+  near.put('chest', { at: [-1.85, 0, -8.7], turn: [0, 1.8, 0] }, 0x9d8d74).put('crate', { at: [-1.9, 0.465, -8.6], turn: [0, 1.5, 0] }, 0xa89880);
+  near.put('tray', { at: [2.1, 0, -11.6], turn: [0, 0.4, 0] }, 0xa09078).put('lid', matrix({ at: [1.65, 0.12, -11.1], turn: [-1.0, 0.5, 0] }), 0xa09078);
+  solidTurned(1.75, -5.5, 1.25, 0.5, 1.25, 0.5);
+  solidTurned(-1.85, -8.7, 1.25, 0.5, 1.8, 0.8);
+  solid(1.7, 2.5, -11.85, -11.35, 0.4);
 
-  // The desk of the storekeeper, beside the entrance
-  b.within({ at: [-6.6, 0, -3.2], turn: [0, 0.35, 0] }, () => {
-    const t = 0x7a5a38;
-    b.box(1.5, 0.05, 0.8, finish.timberIn, { at: [0, 0.76, 0], tint: t }, 0.01);
-    for (const x of [-0.68, 0.68]) for (const z of [-0.33, 0.33]) b.box(0.07, 0.74, 0.07, finish.timberIn, { at: [x, 0.37, z], tint: t, uvTurn: true });
-    b.box(1.36, 0.12, 0.7, finish.timberIn, { at: [0, 0.68, 0], tint: t });
-    b.box(0.34, 0.035, 0.46, finish.leather, { at: [0.05, 0.803, 0.05], turn: [0, 0.1, 0] });
-    for (const s of [-1, 1]) b.box(0.3, 0.02, 0.42, finish.plain, { at: [-0.1 + s * 0.155, 0.83, 0.02], turn: [0, 0.1, s * -0.03], tint: 0xc9bd9d });
-    b.rod(0.03, 0.05, finish.plain, { at: [0.36, 0.785, -0.2], tint: 0x101522 }, 10);
-    b.box(0.2, 0.1, 0.14, finish.lead, { at: [0.52, 0.83, 0.14] }, 0.01);
-    for (let i = 0; i < 9; ++i) b.lathe([[0, 0], [0.012, 0], [0.012, 0.004], [0, 0.004]], finish.lead, { at: [0.34 + r() * 0.12, 0.785, 0.2 + r() * 0.1] }, 8);
-    b.within({ at: [0.1, 0, 0.85], turn: [0, 2.6, 0] }, () => {
-      b.box(0.42, 0.035, 0.42, finish.timberIn, { at: [0, 0.45, 0], tint: t });
-      for (const x of [-0.18, 0.18]) for (const z of [-0.18, 0.18]) b.box(0.04, z < 0 ? 0.95 : 0.45, 0.04, finish.timberIn, { at: [x, z < 0 ? 0.475 : 0.225, z], tint: t, uvTurn: true });
-      for (const y of [0.65, 0.85]) b.box(0.36, 0.07, 0.02, finish.timberIn, { at: [0, y, -0.18], tint: t });
-    });
-    hang(b, c.lamps, [-0.5, 1.16, -0.1], 0, {}, true).lit = false;
-  });
-  c.lamps.add([-7.05, 0.95, -3.1], 2.2, { room: 1, reach: 8 });
-  solidTurned(-6.6, -3.0, 1.6, 1.4, 0.35, 0.9);
-  // breech blocks with their labels, on shelves
-  b.within({ at: [-10.2, 0, -1.25] }, () => {
-    for (const x of [-1.5, 0, 1.5]) for (const z of [-0.22, 0.22]) b.box(0.07, 2, 0.07, finish.timberIn, { at: [x, 1, z], tint: 0x7d6a4e, uvTurn: true });
-    for (const y of [0.3, 0.85, 1.4, 1.95]) {
-      b.box(3.1, 0.04, 0.5, finish.boardsIn, { at: [0, y, 0], tint: 0x8d7a5b });
-      if (y < 1.9) for (let i = 0; i < 11; ++i) {
-        const x = -1.36 + i * 0.272;
-        if (r() < 0.15) continue;
-        b.box(0.17, 0.19, 0.2, finish.steelIn, { at: [x, y + 0.115, -0.03], turn: [0, (r() - 0.5) * 0.4, 0] }, 0.015);
-        b.add(new T.CylinderGeometry(0.05, 0.05, 0.05, 14).rotateX(Math.PI / 2), finish.steelIn, { at: [x, y + 0.12, 0.09] });
-        b.box(0.05, 0.08, 0.002, finish.plain, { at: [x + 0.03, y + 0.05, 0.13], turn: [0, 0, (r() - 0.5) * 0.4], tint: 0xc9bd9d });
-      }
+  // --- Heavy shells, some standing, some rolled away
+  for (const [x0, z0, nx, nz] of [[-mid(3) - 1.6, -2.0, 14, 5], [mid(3) - 1.8, -2.0, 15, 5], [-36, -2.2, 20, 6], [34, -2.2, 20, 6]] as const) {
+    for (let i = 0; i < nx; ++i) for (let q = 0; q < nz; ++q) {
+      const f = r();
+      if (f < 0.12) continue;
+      near.put('shell', f < 0.9 ? { at: [x0 + i * 0.2 + j(0.02), 0.045, z0 - q * 0.2 + j(0.02)], turn: [0, r() * 6, 0] } : matrix({ at: [x0 + i * 0.2, 0.12, z0 - q * 0.2 - 0.1], turn: [PI / 2, r() * 6, 0] }), old());
     }
-  });
-  solid(-11.8, -8.6, -1.6, -0.9, 2);
+    for (let i = 0; i < 6; ++i) near.put('shell', matrix({ at: [x0 + r() * nx * 0.2, 0.078, z0 - nz * 0.2 - 0.25 - r() * 0.8], turn: [PI / 2, r() * 6, 0] }), old());
+    b.box(nx * 0.2 + 0.2, 0.045, nz * 0.2 + 0.2, finish.boardsIn, { at: [x0 + (nx - 1) * 0.1, 0.022, z0 - (nz - 1) * 0.1], turn: [0, 0.01, 0], tint: 0x7d6a4e });
+    solid(x0 - 0.2, x0 + nx * 0.2, z0 - nz * 0.2, z0 + 0.2, 0.7);
+  }
 
-  // Lanterns on the beams
-  const lit: [number, number, number, number, boolean?][] = [
-    [0, 3.5, -3.4, 5.5], [0.3, 3.5, -13.4, 8, true], [0, 3.5, -26.4, 6], [-0.2, 3.5, -39.4, 6], [0, 3.5, -54.6, 5],
-    [mid(1), 3.4, row(2) - 2.6, 6], [-mid(1) + 2.6, 3.4, row(1) - 2.6, 7, true], [-mid(3), 3.4, row(3) - 2.6, 5], [mid(3) + 2.6, 3.4, row(1) - 2.6, 5], [mid(6), 3.4, row(4), 6],
+  // --- The looms, half of them under sheets that slip
+  for (let l = 5; l < 12; ++l) for (let q = 0; q < 20; ++q) {
+    const x = mid(l) + j(0.06),
+      z = row(0) - 1.3 - Math.floor(q / 2) * bayZ - (q % 2) * 2.55,
+      f = r();
+    if (z < -61 || (l === 11 && z < -28 && z > -36) || f < 0.05) continue;
+    const t = q % 2 ? PI : 0;
+    if (f < 0.44) deep.put('loom', { at: [x, 0, z], turn: [0, t, 0] }, old());
+    else deep.put(f < 0.72 ? 'loomA' : 'loomB', { at: [x, 0, z], turn: [0, t + j(0.04), 0], scale: [1, 0.98 + r() * 0.12, 0.86] }, new T.Color().setHSL(0.11, 0.08 + r() * 0.1, 0.42 + r() * 0.2));
+    solid(x - 1.35, x + 1.35, z - 0.95, z + 0.95, 1.4);
+  }
+  // --- Bales of cloth for uniforms, sacks and barrels at the other end
+  for (let l = 6; l < 12; ++l) for (let k = 0; k < 10; ++k) {
+    if (r() < 0.32 || (l === 11 && k > 3 && k < 7)) continue;
+    const x = -mid(l) + j(0.3),
+      z = row(k) - 2.6 + j(0.2),
+      f = r();
+    if (f < 0.3) deep.put(pick(['pileA', 'pileB', 'pileC'] as const), { at: [x, 0, z], turn: [0, r() * 6, 0] }, pick([0x8a8064, 0x77704f, 0x959078]));
+    else if (f < 0.75)
+      for (let i = 0; i < 11; ++i) {
+        const h = i < 6 ? 0 : i < 10 ? 1 : 2,
+          n = i < 6 ? i : i < 10 ? i - 6 : 0;
+        if (r() < 0.12) continue;
+        deep.put(`bale${Math.floor(r() * 3)}`, { at: [x - 1.05 + (n % 3) * 1.05 + (h ? 0.4 : 0) + j(0.08), h * 0.55, z - 0.4 + Math.floor(n / 3) * 0.78 + j(0.08)], turn: [j(0.03), j(0.12) + (r() < 0.5 ? PI : 0), j(0.03)] }, pick([0xd8ccb4, 0xb9ab8c, 0xa39678, 0x8f8a76]));
+      }
+    else for (let i = 0; i < 16; ++i) deep.put(`sack${Math.floor(r() * 4)}`, { at: [x - 0.9 + (i % 4) * 0.6 + j(0.06), Math.floor(i / 8) * 0.17, z - 0.3 + (Math.floor(i / 4) % 2) * 0.42 + j(0.05)], turn: [0, j(0.3) + (r() < 0.5 ? PI : 0), 0], scale: 1.15 }, 0xc2b498);
+    solid(x - 1.6, x + 1.6, z - 1.1, z + 1.1, 1.2);
+  }
+
+  // --- The desk of the storekeeper beside the entrance, a bench where breech blocks were taken out
+  const dm = matrix({ at: [-6.7, 0, -3.1], turn: [0, 0.32, 0] });
+  near.put('desk', dm).put('chair', dm.clone().multiply(matrix({ at: [0.15, 0, -0.86], turn: [0, 0.5, 0] }))).put('chair', matrix({ at: [-5.1, 0.2, -4.35], turn: [0, 2.1, 0] }).multiply(matrix({ turn: [-1.5, 0, 0] })), 0xbfae9a);
+  hang(b, c.lamps, [-7.22, 1.15, -2.78], 2.2, { room: 1, reach: 8 }, true);
+  solidTurned(-6.7, -3.1, 1.6, 1.3, 0.32, 0.9);
+  near.put('bench', { at: [-10.4, 0, -1.5], turn: [0, PI, 0] }, 0xb8a78e).put('crate', { at: [-12.3, 0, -1.6], turn: [0, 0.3, 0] }).put('tray', { at: [-8.7, 0, -1.55], turn: [0, 1.4, 0] }, 0x9f9076).put('bucket', { at: [-9.5, 0, -2.5], turn: [0, 2, 0] }).put('bucket', { at: [3.4, 0.17, -13.6], turn: [0.0, 1, 1.5] });
+  for (let i = 0; i < 26; ++i) {
+    const on = i < 9,
+      x = on ? -11.2 + i * 0.13 + j(0.02) : -8.9 + j(0.26),
+      z = on ? -1.42 + j(0.07) : -1.55 + j(0.13);
+    b.within({ at: [x, on ? 0.97 : 0.1 + (i - 9) * 0.013, z], turn: [on ? 0 : j(0.8), j(0.6), on ? 0 : j(0.8)] }, () => {
+      b.box(0.1, 0.19, 0.085, finish.gunSteel, {}, 0.012);
+      b.lathe([[0, 0], [0.04, 0], [0.042, 0.006], [0.03, 0.01], [0, 0.01]], finish.gunSteel, { at: [0, 0.02, 0.042], turn: [PI / 2, 0, 0] }, 18);
+      b.lathe([[0, 0], [0.006, 0], [0.006, 0.02], [0, 0.02]], finish.brass, { at: [0, 0.02, 0.05], turn: [PI / 2, 0, 0] }, 10);
+      if (on) b.box(0.045, 0.07, 0.0015, finish.plain, { at: [0.012, -0.03, 0.047], turn: [0, 0, j(0.5)], tint: 0xc9bd9d });
+    });
+  }
+  solid(-11.7, -8.3, -2.0, -0.9, 1);
+  // a ladder left against the beam, tools, a barrow
+  near.put('barrow', { at: [2.0, 0, -18.4], turn: [0, 2.7, 0] }).put('spade', matrix({ at: [2.35, 0, -10.95], turn: [0, 0.3, 0] }).multiply(matrix({ turn: [-0.2, 0, 0] })));
+  solid(1.6, 2.5, -19.2, -17.6, 0.6);
+
+  // --- What lies on the floor
+  const free = (x: number, z: number) => Math.abs(x) < 2.2 || (Math.abs(z + 31.5) < 2 && Math.abs(x) < 50) || Math.abs(Math.abs(x) - 7.86) < 1 || Math.abs(Math.abs(x) - 13.1) < 1;
+  for (let i = 0; i < 330; ++i) {
+    const x = j(i < 200 ? 15 : 34),
+      z = -1.2 - r() * (i < 200 ? 32 : 58),
+      f = r(),
+      t = { at: [x, 0.002, z] as V3, turn: [0, r() * 6.28, 0] as V3 };
+    if (!free(x, z) && f < 0.5) continue;
+    if (f < 0.6) litter.put(`litter${Math.floor(r() * 3)}`, { ...t, scale: 0.7 + r() * 0.8 }, new T.Color().setHSL(0.1, 0.25, 0.32 + r() * 0.3));
+    else if (f < 0.72) litter.put('papers', { ...t, scale: 0.8 + r() * 0.5 }, new T.Color().setHSL(0.11, 0.2, 0.4 + r() * 0.3));
+    else if (f < 0.80) litter.put(`stone${Math.floor(r() * 5)}`, { ...t, scale: 0.3 + r() * 0.6 }, 0x9a938a);
+    else if (f < 0.9) litter.put('brick', { ...t, turn: [j(0.1), r() * 6, r() < 0.2 ? PI / 2 : j(0.05)], scale: [0.4 + r() * 0.6, 1, 1] }, old());
+    else if (f < 0.95) litter.put(`stave${pick([4, 5, 7, 9, 13, 17])}`, t, old());
+    else litter.put(`wreck${Math.floor(r() * 3)}`, { ...t, scale: 0.6 + r() * 0.4 }, old());
+  }
+  for (const [x, z] of [[1.1, -4.4], [-1.2, -10.1], [4.0, -13.0], [2.0, -12.6], [-3.4, -6.3], [7.6, -15.7], [9.0, -11.5]]) litter.put('rounds', { at: [x, 0, z], turn: [0, r() * 6, 0] });
+  for (const [x, z] of [[1.2, -6.3], [2.6, -11.0], [-2.3, -8.0], [7.2, -12.2], [3.3, -4.3], [12.4, -11]]) for (let i = 0; i < 3; ++i) litter.put('litter0', { at: [x + j(0.4), i * 0.012, z + j(0.4)], turn: [0, r() * 6, 0], scale: 0.9 }, 0xb7a988);
+  for (const [x, z] of [[2.9, -8.9], [-3.2, -12.6], [6.9, -17.1], [-8.4, -22.4], [1.9, -24.5]]) litter.put('wreck0', { at: [x, 0, z], turn: [0, r() * 6, 0], scale: 0.85 }, old());
+  // plaster and bricks fallen from the back of the front wall
+  for (const x0 of [14.2, -20.8, 26.6, -33]) for (let i = 0; i < 26; ++i) {
+    const a = r() * PI,
+      q = r() * r() * 1.2;
+    litter.put(r() < 0.6 ? 'brick' : `stone${Math.floor(r() * 5)}`, { at: [x0 + Math.cos(a) * q, 0.02 + (0.6 - q * 0.5) * 0.2 * r(), -0.95 - Math.sin(a) * q], turn: [j(0.5), r() * 6, j(0.5)], scale: 0.5 + r() * 0.6 }, old());
+  }
+
+  // --- Lanterns on the beams
+  const lit: [number, number, number, number][] = [
+    [0, 3.5, -3.4, 5.5], [0.3, 3.5, -13.4, 8], [0, 3.5, -26.4, 6], [-0.2, 3.5, -39.4, 6], [0, 3.5, -54.6, 5],
+    [mid(1), 3.4, row(2) - 2.6, 6], [-mid(1) + 2.6, 3.4, row(1) - 2.6, 7], [-mid(3), 3.4, row(3) - 2.6, 5], [mid(3) + 2.6, 3.4, row(1) - 2.6, 5], [mid(6), 3.4, row(4), 6],
     [mid(9), 3.4, row(2) - 2.6, 5], [-mid(7), 3.4, row(2) - 2.6, 6], [-mid(10), 3.4, row(5) - 2.6, 5], [mid(4), 3.4, row(7) - 2.6, 5], [-mid(5), 3.4, row(8) - 2.6, 5],
   ];
-  for (const [x, y, z, p, shadow] of lit) {
-    b.bar([x, y, z], [x, 4.8, z], 0.006, finish.ironIn, {}, 4);
-    hang(b, c.lamps, [x, y, z], p, { shadow, reach: 9 + p * 1.6 }, true);
+  for (const [x, y, z, p] of lit) {
+    b.bar([x, y, z], [x, 4.8, z], 0.006, finish.cord, {}, 5);
+    hang(b, c.lamps, [x, y, z], p, { reach: 9 + p * 1.6 }, true);
   }
-  // Shafts and belts that drove the looms, under the beams
+  // Shafts and belts that drove the looms, under the beams; some belts hang loose
   for (const x of [columnsX[14], columnsX[17], columnsX[20]]) {
-    b.bar([x + 0.34, 4.05, -1.2], [x + 0.34, 4.05, -61.5], 0.032, finish.steelIn, {}, 10);
+    b.bar([x + 0.34, 4.05, -1.2], [x + 0.34, 4.05, -61.5], 0.032, finish.steelIn, {}, 16);
     for (let k = 0; k < 11; ++k) {
-      b.box(0.34, 0.07, 0.09, finish.ironIn, { at: [x + 0.18, 4.05, columnsZ[k]] });
-      b.add(new T.CylinderGeometry(0.3, 0.3, 0.14, 24, 1).rotateX(Math.PI / 2), finish.ironIn, { at: [x + 0.34, 4.05, columnsZ[k] - 1.3] });
-      if (r() < 0.5) for (const s of [-1, 1]) b.bar([x + 0.34 + s * 0.3, 4.05, columnsZ[k] - 1.3], [x + 1.6 + s * 0.16, 1.5, columnsZ[k] - 1.3], 0.045, finish.leather, {}, 4, 0.004);
+      const z = columnsZ[k];
+      b.box(0.34, 0.07, 0.09, finish.ironIn, { at: [x + 0.18, 4.05, z] }, 0.01);
+      b.lathe([[0.05, -0.05], [0.07, -0.05], [0.075, -0.04], [0.075, 0.04], [0.07, 0.05], [0.05, 0.05]], finish.ironIn, { at: [x + 0.34, 4.05, z], turn: [PI / 2, 0, 0] }, 20);
+      const w = z - 1.3;
+      b.lathe([[0.27, -0.075], [0.298, -0.075], [0.303, 0], [0.298, 0.075], [0.27, 0.075], [0.265, 0], [0.27, -0.075]], finish.ironIn, { at: [x + 0.34, 4.05, w], turn: [PI / 2, 0, 0] }, 44);
+      b.lathe([[0.03, -0.08], [0.06, -0.08], [0.06, 0.08], [0.03, 0.08]], finish.ironIn, { at: [x + 0.34, 4.05, w], turn: [PI / 2, 0, 0] }, 18);
+      for (let i = 0; i < 6; ++i) b.within({ at: [x + 0.34, 4.05, w], turn: [0, 0, (i * PI) / 3] }, () => b.box(0.24, 0.035, 0.02, finish.ironIn, { at: [0.16, 0, 0] }));
+      const f = r();
+      if (f < 0.4) for (const s of [-1, 1]) b.bar([x + 0.34 + s * 0.3, 4.05, w], [x + 1.6 + s * 0.2, 0.62, w], 0.045, finish.leather, {}, 4, 0.004);
+      else if (f < 0.6) b.bar([x + 0.64, 4.1, w], [x + 0.66 + j(0.1), 1.3 + r(), w + j(0.1)], 0.045, finish.leather, {}, 4, 0.004);
     }
   }
-  // Straw and torn paper on the floor
-  for (let i = 0; i < 420; ++i) {
-    const x = (r() - 0.5) * 34,
-      z = -1.5 - r() * 56;
-    b.box(0.004, 0.003, 0.08 + r() * 0.16, finish.timberIn, { at: [x, 0.004 + r() * 0.004, z], turn: [0, r() * 6.28, 0], tint: 0xc2a565 });
-    if (i % 9 === 0) b.box(0.15 + r() * 0.1, 0.002, 0.21, finish.plain, { at: [x * 0.3, 0.003, z * 0.5], turn: [0, r() * 6, 0], tint: 0xa79c80 });
-  }
   const s2 = new T.Group(),
-    sign = (m: T.Object3D, x: number, y: number, z: number, turn = 0) => {
+    sign = (m: T.Object3D, x: number, y: number, z: number, turn = 0, tilt = 0) => {
       m.position.set(x, y, z);
-      m.rotation.y = turn;
+      m.rotation.set(0, turn, tilt);
       s2.add(m);
     };
-  sign(board(0.9, 1.15, [['ORDERS FOR SENTRIES', 0.12], ['1. No person to enter without a pass.', 0.075], ['2. No lights near explosives.', 0.075], ['3. All doors sealed at sunset.', 0.075], ['4. Report broken seals at once.', 0.075], ['O.C. ORDNANCE', 0.09]], '#c9bfa2'), 3.3, 1.75, -0.93, Math.PI);
-  sign(board(0.8, 0.34, [['BREECH BLOCKS', 0.42], ['MISSING PARTS TO O.C.', 0.24]], '#58604f', '#d6cfb8'), -10.2, 2.25, -0.95, 0);
-  for (let l = 0; l < 3; ++l) sign(board(0.62, 0.3, [[['7·65 MAUSER', '7·92 MAUSER', 'MARTINI-PEABODY'][l], 0.42], [`BAY ${l + 1}`, 0.34]], '#c9bfa2'), mid(l), 1.62, row(0) - 0.12, 0);
-  all.add(s2, b.finish(quiet), letters());
+  sign(board(0.9, 1.15, [['ORDERS FOR SENTRIES', 0.12], ['1. No person to enter without a pass.', 0.075], ['2. No lights near explosives.', 0.075], ['3. All doors sealed at sunset.', 0.075], ['4. Report broken seals at once.', 0.075], ['O.C. ORDNANCE', 0.09]], '#c9bfa2'), 3.3, 1.75, -0.79, PI, 0.02);
+  for (let l = 0; l < 3; ++l) sign(board(0.62, 0.3, [[['7·65 MAUSER', '7·92 MAUSER', 'MARTINI-PEABODY'][l], 0.42], [`BAY ${l + 1}`, 0.34]], '#c9bfa2'), mid(l) + 0.03, 1.36 + l * 0.02, row(0) - 0.1, 0, [0.04, -0.09, 0.02][l]);
+  const NEAR = near.crowds({ shell: { inside: true, far: [2, 6] }, rifle: { inside: true, far: [2.2, 8] } }),
+    DEEP = deep.crowds({ loom: { inside: true, far: [4, 14] } });
+  all.add(NEAR, DEEP, litter.crowds(), s2, b.finish({ reflect: false }));
 
   c.ticks.push(() => {
     const e = shared.camera.value.elements,
       far = e[14] > 9 || Math.abs(e[12]) > 60;
-    near.visible = !far || (e[14] < 24 && Math.abs(e[12]) < 24);
-    deep.visible = e[14] < 12;
+    NEAR.visible = !far || (e[14] < 24 && Math.abs(e[12]) < 24);
+    DEEP.visible = e[14] < 12;
     all.visible = e[14] < 60 && e[13] < 20;
   });
-  void ball;
-  void ring;
   return all;
-}
-// The name of the Belgian ironworks, cast into the box of every column
-function letters() {
-  const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 320;
-  const x = c.getContext('2d')!;
-  x.fillStyle = '#59645f';
-  x.fillRect(0, 0, 128, 320);
-  x.textAlign = 'center';
-  x.textBaseline = 'middle';
-  ['PROVIDENCE', 'MARCHIENNE', 'BELGIQUE'].forEach((t, i) => {
-    x.font = `700 ${i === 2 ? 23 : 18}px "Helvetica Neue",Arial,sans-serif`;
-    for (const [dx, col] of [[2, '#222826'], [-1.5, '#a3b0a9'], [0, '#6c7973']] as const) {
-      x.fillStyle = col;
-      x.fillText(t, 64 + dx, 104 + i * 56 + dx);
-    }
-  });
-  const map = new T.CanvasTexture(c);
-  map.colorSpace = T.SRGBColorSpace;
-  map.anisotropy = 8;
-  const m = patch(new T.MeshStandardMaterial({ map, roughness: 0.6, metalness: 0 }), { wet: 0, key: 'painted' }),
-    at: T.Matrix4[] = [];
-  for (const px of columnsX) for (const pz of columnsZ) for (const s of [0, 1]) at.push(matrix({ at: [px, 3.6, pz + (s ? -0.1415 : 0.1415)], turn: [0, s * Math.PI, 0] }));
-  const mesh = new T.InstancedMesh(new T.PlaneGeometry(0.22, 0.55), m, at.length);
-  at.forEach((q, i) => mesh.setMatrixAt(i, q));
-  mesh.computeBoundingSphere();
-  mesh.receiveShadow = true;
-  return mesh;
 }

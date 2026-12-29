@@ -49,12 +49,42 @@ Registration numbers are invented. None is documented at Feshane.
 - https://en.wikipedia.org/wiki/Thornycroft_J_Type
 - https://en.wikipedia.org/wiki/Crossley_Motors
 
+## Arms, vehicles and stores
+
+Modelled for this scene in Blender (scripts in `tools/`) after published overall measures. Shapes between those measures are
+drawn from general knowledge of the types, not from factory drawings; have an armourer look before an extreme close-up.
+
+| Model | Basis |
+| --- | --- |
+| Rifle: Ottoman Mauser of 1903, 1.247 m | Main infantry rifle of the army; length and calibre as published |
+| 7.5 cm Krupp field gun M1903, breech blocks removed | Standard Ottoman field gun. Removal of blocks and bolts is what the armistice commissions did; that it was done at Feshane is assumed |
+| Maxim gun 08 on its sledge | Type used by the army |
+| Racks, looms, desk, bales, chests, hut, sentry box | Invented in the manner of the time |
+| Disorder, damage and dirt | Invented |
+
+## Scanned surfaces and objects
+
+All from Poly Haven (https://polyhaven.com), licence CC0, no credit required. Colours, wear and dirt were changed here;
+modern English stencils on the crate `wooden_military_crate` were painted over.
+
+- Surfaces: bark_platanus, brown_leather, brown_mud_02, brown_mud_leaves_01, clay_roof_tiles_02, cobblestone_floor_04,
+  damaged_plaster, hessian_230, large_sandstone_blocks_01, leaves_forest_ground, medieval_red_brick, muddy_tracks,
+  old_stone_wall, rock_tile_floor, rough_linen, rough_wood, rusty_metal_02, rusty_metal_04, rusty_metal_05,
+  weathered_plank_siding, weathered_planks, wood_planks_dirt, worn_corrugated_iron, worn_mossy_plasterwall
+- Objects: bark_debris_01, dry_branches_medium_01, grass_medium_01, grass_medium_02, Lantern_01, namaqualand_stones_01,
+  nettle_plant, rusted_spade_01, weed_plant_02, wine_barrel_01, wooden_barrels_01, wooden_bucket_01, wooden_crate_01,
+  wooden_military_crate
+
+They are scans of modern objects and foreign ground: right in kind, not pieces of Istanbul.
+
 ## Weather, moon and light
 
 - Rain, cloud, temperature and wind are daily means from the NOAA-CIRES-DOE 20th Century Reanalysis v3 for 1 to 31
   October 1920. This is a model fed with pressure readings, not a measurement at Istanbul. The hours between are estimated.
 - The Kandilli observatory measured 138.4 mm that month, the wettest of 1920.
 - Sun and moon are computed for the place and the hour (GMT+2).
+- Lamplight that bounces from floors, walls and roof is measured in the scene itself (`feshane.measure()`) and kept in
+  `public/light.bin`. Measure again after walls or lamps have moved.
 - "Extra film moonlight" and the other weathers are for the camera, not history.
 
 - https://psl.noaa.gov/data/gridded/data.20thC_ReanV3.html

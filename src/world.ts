@@ -10,6 +10,8 @@ import { city } from './build/city.ts';
 import { depot } from './build/depot.ts';
 import { yard } from './build/yard.ts';
 import { boats } from './build/boats.ts';
+import { hung } from './build/parts.ts';
+import { Stock } from './render/models.ts';
 
 export interface Context {
   scene: T.Scene;
@@ -30,13 +32,19 @@ export interface Context {
   bow: number;
   spots: { pos: T.Vector4; dir: T.Vector4; col: T.Vector4 }[];
 }
-export const steps: [string, (c: Context) => void][] = [
-  ['Laying the quay', (c) => c.scene.add(ground())],
-  ['Raising the weaving hall', (c) => c.scene.add(hall(c))],
-  ['Cutting the marble gate', (c) => c.scene.add(gate(c))],
-  ['Limewashing the old works', (c) => c.scene.add(works(c))],
-  ['Mooring the boats', (c) => c.scene.add(boats(c))],
-  ['Filling the yard', (c) => c.scene.add(yard(c))],
-  ['Counting the rifles', (c) => c.scene.add(depot(c))],
-  ['Building Istanbul', (c) => c.scene.add(city(c))],
+export const steps: [string, (c: Context) => void | Promise<void>][] = [
+  ['Laying the quay', (c) => void c.scene.add(ground())],
+  ['Raising the weaving hall', (c) => void c.scene.add(hall(c))],
+  ['Cutting the marble gate', (c) => void c.scene.add(gate(c))],
+  ['Limewashing the old works', (c) => void c.scene.add(works(c))],
+  ['Mooring the boats', (c) => void c.scene.add(boats(c))],
+  ['Filling the yard', (c) => void c.scene.add(yard(c))],
+  ['Counting the rifles', (c) => void c.scene.add(depot(c))],
+  ['Building Istanbul', (c) => void c.scene.add(city(c))],
+  ['Hanging the lanterns', (c) => void c.scene.add(lanterns())],
 ];
+function lanterns() {
+  const s = new Stock({ cast: false });
+  for (const { at, turn } of hung) for (const n of ['lantern', 'lanternglass']) s.put(n, { at: [at[0], at[1] - 0.368, at[2]], turn: [0, turn, 0], scale: 1.25 });
+  return s.crowds();
+}

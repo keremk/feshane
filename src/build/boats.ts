@@ -1,14 +1,14 @@
 // The boats of the night: the motorboats Avniye and İsmet, a lighter under load, rowing boats, the steam pinnace
 // of the guard, and the steam ferry of the Haliç company asleep at its pier.
 import * as T from 'three';
-import { Build, ball, extrude, random, ring, skin, sweep, type V3 } from '../render/kit.ts';
+import { Build, ball, extrude, matrix, random, ring, skin, sweep, type Put, type V3 } from '../render/kit.ts';
 import { finish, type Finish } from '../render/materials.ts';
 import { Smoke } from '../render/smoke.ts';
 import { waterLevel } from '../site.ts';
 import { decks, solid } from '../render/walk.ts';
 import type { Context } from '../world.ts';
-import { coil, crate, draped, lashed } from './arms.ts';
-import { lantern, painted } from './parts.ts';
+import { cargo } from '../render/models.ts';
+import { painted } from './parts.ts';
 
 interface Hull {
   long: number;
@@ -22,8 +22,8 @@ interface Hull {
   rake?: number;
   full?: number;
 }
-const N = 26,
-  M = 9;
+const N = 80,
+  M = 18;
 function frame(h: Hull) {
   const mid = 0.46,
     half = (u: number) => (u > mid ? Math.pow(Math.max(0, 1 - Math.pow((u - mid) / (1 - mid), h.full ?? 2.3)), 0.85) : h.tran + (1 - h.tran) * (1 - Math.pow((mid - u) / mid, 2.6))) * (h.beam / 2),
@@ -67,7 +67,7 @@ function plating(b: Build, h: Hull, v0: number, v1: number, f: Finish, tint: num
 }
 function rail(b: Build, h: Hull, v: number, r: number, f: Finish, tint: number, lift = 0) {
   const { at } = frame(h);
-  for (const s of [-1, 1]) b.add(sweep(Array.from({ length: N + 1 }, (_, i) => { const p = at(i / N, v); return [s * (p[0] + r * 0.3), p[1] + lift, p[2]] as V3; }), r, 6, N * 2), f, { tint });
+  for (const s of [-1, 1]) b.add(sweep(Array.from({ length: N + 1 }, (_, i) => { const p = at(i / N, v); return [s * (p[0] + r * 0.3), p[1] + lift, p[2]] as V3; }), r, 10, N * 2), f, { tint });
 }
 function deck(b: Build, h: Hull, drop: number, f: Finish, tint: number, u0 = 0, u1 = 0.985) {
   const { half, sheer } = frame(h),
@@ -96,7 +96,21 @@ const script = (text: string, w: number, h: number, ink = '#d9d0b4') =>
     c.fillText(text, W / 2, H * 0.5);
   }, { px: 512, alpha: true, rough: 0.8 });
 
-function motorboat(name: string, hullTint: number, stripe: number, load: number, seed: number) {
+// A fender of old rope: hitched round and round a core, fat in the middle, an eye on top
+function fender(b: Build, at: V3, r: number, h: number) {
+  const n = Math.round(h / 0.03),
+    p: [number, number][] = [[0, 0]];
+  for (let i = 0; i < n; ++i)
+    for (let k = 0; k < 4; ++k) {
+      const t = (i + k / 4) / n;
+      p.push([r * (0.45 + 0.55 * Math.pow(Math.sin(Math.PI * Math.min(1, 0.08 + t * 0.9)), 0.6)) + 0.0085 * Math.sin((k / 4) * Math.PI), t * h]);
+    }
+  p.push([0, h]);
+  b.lathe(p, finish.cord, { at, tint: 0x5d4e38, turn: [0.03, at[2], 0.02] }, 18);
+  b.add(ring(0.035, 0.011, 14, 7), finish.cord, { at: [at[0], at[1] + h + 0.02, at[2]], tint: 0x5d4e38 });
+}
+const load = (g: T.Object3D, name: string, places: Put[], level = 1) => g.add(cargo(name, places.map((p) => matrix(p)), level));
+function motorboat(name: string, hullTint: number, stripe: number, chests: number, seed: number) {
   const h: Hull = { long: 15.5, beam: 4, draft: 1.05, free: 0.95, bow: 1.15, stern: 0.45, tran: 0.62, rake: 0.7 },
     b = new Build(name),
     r = random(seed),
@@ -122,7 +136,7 @@ function motorboat(name: string, hullTint: number, stripe: number, load: number,
   b.box(2.3, 0.34, 0.07, f, { at: [0, y(-0.6) + 0.15, -0.7], tint: 0x6b553a });
   for (const s of [-1, 1]) b.box(0.07, 0.34, 3.8, f, { at: [s * 1.13, y(1) + 0.15, 1.2], tint: 0x6b553a });
   b.box(2.2, 0.03, 3.7, finish.plain, { at: [0, y(1) + 0.01, 1.2], tint: 0x0b0a09 });
-  for (let i = 0; i < load; ++i) b.within({ at: [-0.72 + (i % 3) * 0.72, y(1) + 0.02 + Math.floor(i / 9) * 0.3, 0 + (Math.floor(i / 3) % 3) * 1.15], turn: [0, Math.PI / 2 + (r() - 0.5) * 0.08, 0] }, () => crate(b, 1.08, 0.28, 0.62, 0xb59c74, false));
+  if (chests) load(g, 'chest', Array.from({ length: chests }, (_, i) => ({ at: [-0.72 + (i % 3) * 0.7 + (r() - 0.5) * 0.06, y(1) + 0.02 + Math.floor(i / 9) * 0.44, 0.02 + (Math.floor(i / 3) % 3) * 1.18 + (r() - 0.5) * 0.06], turn: [0, Math.PI / 2 + (r() - 0.5) * 0.12, 0], scale: 0.94 })));
   // wheelhouse
   const wy = y(-4.9),
     paint = 0xa9a78f;
@@ -150,16 +164,18 @@ function motorboat(name: string, hullTint: number, stripe: number, load: number,
   b.bar([0.35, my + 3.45, -0.88], [0.35, my + 1.2, -0.88], 0.010, finish.cord, { tint: 0x40372a }, 5);
   b.add(ring(0.05, 0.014, 12, 6, 4.6), finish.iron, { at: [0.35, my + 1.12, -0.88] });
   // gear
-  coil(b, 0.28, [0.7, y(4.7) + 0.05, 4.7]);
-  coil(b, 0.24, [-0.9, y(-6.6) + 0.05, -6.7], 4);
+  load(g, 'coil', [{ at: [0.55, y(4.7) + 0.04, 4.7], turn: [0, 2, 0], scale: 0.8 }, { at: [-0.7, y(-6.6) + 0.04, -6.7], turn: [0, 0.4, 0], scale: 0.7 }]);
+  load(g, 'bucket', [{ at: [0.9, y(-1.4) + 0.03, -1.3], turn: [0, 1, 0], scale: 0.85 }]);
+  load(g, 'heapB', [{ at: [-0.75, y(-1.6) + 0.02, -1.8], turn: [0, 1, 0], scale: [0.5, 0.8, 0.6] }], 0);
   b.bar([0, y(6) + 0.05, 6.1], [0, y(6) + 0.6, 6.1], 0.08, f, { tint: 0x4a3524 }, 8);
   b.add(sweep([[-0.25, y(6) + 0.3, 6.4], [0, y(6) + 0.1, 6.7], [0.25, y(6) + 0.3, 6.4]], 0.03, 6), finish.iron);
   for (const [s, z] of [[-1, -3], [-1, 1], [-1, 4], [1, -2], [1, 2.6]] as const) {
     const u = z / h.long + 0.5;
-    b.rod(0.12, 0.55, finish.rope, { at: [s * (half(u) + 0.13), sheer(u) - 0.8, z] }, 10);
+    fender(b, [s * (half(u) + 0.13), sheer(u) - 0.8, z], 0.12, 0.55);
     b.bar([s * (half(u) + 0.13), sheer(u) - 0.3, z], [s * half(u), sheer(u) + 0.05, z], 0.011, finish.cord, { tint: 0x40372a }, 5);
   }
-  lantern(b, [0.55, wy + 1.76, -4.5], 0.4);
+  for (const n of ['lantern', 'lanternglass']) load(g, n, [{ at: [0.55, wy + 1.76 - 0.368, -4.5], turn: [0, 0.4, 0], scale: 1.25 }]);
+  b.lathe([[0, 0], [0.008, 0.006], [0.011, 0.016], [0.009, 0.03], [0.004, 0.046], [0, 0.056]], finish.lamp, { at: [0.55, wy + 1.76 - 0.272, -4.5] }, 12);
   g.add(b.finish());
   for (const s of [-1, 1]) {
     const m = script(name, 1.5, 0.52),
@@ -185,18 +201,19 @@ function lighter() {
   deck(b, h, 1.15, finish.boards, 0x8f8068);
   deck(b, h, 0.16, finish.boards, 0xa09274, 0.86, 0.98);
   deck(b, h, 0.16, finish.boards, 0xa09274, 0.01, 0.13);
-  for (let k = 0; k < 3; ++k) for (let i = 0; i < 5; ++i) for (let j = 0; j < 3; ++j) if (k < 2 || r() < 0.4) b.within({ at: [-1.35 + j * 1.32, -0.12 + k * 0.33, -1.2 + i * 0.78], turn: [0, (r() - 0.5) * 0.08, 0] }, () => crate(b, 1.2, 0.31, 0.62, 0xb29a72, false));
-  b.within({ at: [0, -0.1, -4.2] }, () => {
-    draped(b, 3.4, 2.6, 1.15, finish.cloth, 0x5d583f, r);
-    lashed(b, 3.4, 2.6, 1.15, 3);
-  });
+  const boxes: Put[] = [];
+  for (let k = 0; k < 3; ++k) for (let i = 0; i < 6; ++i) for (let j = 0; j < 3; ++j) if (k < 1 || r() < [1, 0.9, 0.35][k]) boxes.push({ at: [-1.33 + j * 1.33 + (r() - 0.5) * 0.07, -0.12 + k * 0.463, -1.3 + i * 0.64 + (r() - 0.5) * 0.05], turn: [0, (r() - 0.5) * 0.12 + (r() < 0.5 ? Math.PI : 0), 0] });
   b.add(sweep([[0, 1.5, -8.2], [0, 2.0, -7], [0, 2.1, -5.9]], 0.06, 7), finish.timber, { tint: 0x7a6040 });
   b.box(0.08, 1.7, 0.7, finish.timber, { at: [0, 0.6, -8.8], tint: 0x33261c });
   b.bar([0, 1.0, 7.4], [0, 1.95, 7.4], 0.11, finish.timber, { tint: 0x4a3524 }, 8);
   b.bar([0.7, 0.55, 3], [1.6, 1.3, 6.4], 0.05, finish.timber, { tint: 0x8d724b }, 8);
-  coil(b, 0.34, [-0.8, 1.42, 6.6], 5);
-  for (const s of [-1, 1]) for (const z of [-4, 0, 4]) b.rod(0.15, 0.7, finish.rope, { at: [s * 2.8, 0.15, z] }, 10);
-  return b.finish();
+  for (const s of [-1, 1]) for (const z of [-4, 0, 4]) fender(b, [s * 2.8, 0.15, z], 0.15, 0.7);
+  const g = b.finish();
+  load(g, 'chest', boxes);
+  load(g, 'pileC', [{ at: [0, -0.12, -4.3], turn: [0, 0.1, 0], scale: [1.35, 0.9, 1.1] }], 0);
+  load(g, 'coil', [{ at: [-0.8, 1.42, 6.6], turn: [0, 1, 0], scale: 0.95 }]);
+  load(g, 'barrel', [{ at: [1.4, -0.12, 3.4], scale: 0.8 }, { at: [-1.5, -0.12, 3.6], turn: [0, 2, 0], scale: 0.8 }]);
+  return g;
 }
 function sandal(tint: number, stripe: number, seed: number, long = 5.4, oars = 2) {
   const slim = long > 7,
@@ -217,9 +234,10 @@ function sandal(tint: number, stripe: number, seed: number, long = 5.4, oars = 2
     b.box(0.13, 0.014, 0.6, finish.timber, { at: [s * 0.4, sheer(0.5) + 0.055, z + 1.4], tint: 0xb79a6a });
     b.bar([s * half(0.5), sheer(0.5), z * 0.4], [s * half(0.5), sheer(0.5) + 0.12, z * 0.4], 0.014, finish.iron);
   }
-  coil(b, 0.13, [0, -0.05, long * 0.33], 3);
-  void r;
-  return b.finish();
+  const g = b.finish();
+  load(g, 'coil', [{ at: [0, -0.06, long * 0.33], turn: [0, r() * 6, 0], scale: 0.38 }], 2);
+  if (!slim) load(g, 'bucket', [{ at: [0.15, -0.06, -long * 0.3], turn: [0, r() * 6, 0], scale: 0.7 }]);
+  return g;
 }
 function pinnace() {
   const h: Hull = { long: 15.2, beam: 3.0, draft: 0.95, free: 0.85, bow: 0.55, stern: 0.12, tran: 0.35, rake: 0.05, full: 2.1 },
@@ -259,10 +277,10 @@ function pinnace() {
   b.add(new T.CylinderGeometry(0.19, 0.19, 0.26, 20).rotateX(Math.PI / 2), finish.brass, { at: [0, y(4) + 0.72, 3.9] });
   b.add(new T.CircleGeometry(0.175, 20), finish.glass, { at: [0, y(4) + 0.72, 4.032] });
   b.rod(0.04, 0.35, p, { at: [0, y(4) + 0.3, 3.9], tint: 0x5e666b });
-  b.within({ at: [0, y(5.6) - 0.05, 5.6] }, () => draped(b, 0.5, 1.0, 0.8, finish.cloth, 0x74705a, random(8)));
   b.bar([0, y(-7.3), -7.3], [0, y(-7.3) + 1.7, -7.7], 0.018, finish.timber, { tint: 0x9b7748 });
   b.bar([0, y(6.9), 6.9], [0, y(6.9) + 1.3, 6.95], 0.015, finish.timber, { tint: 0x9b7748 });
   const g = b.finish();
+  load(g, 'overgun', [{ at: [0, y(5.6) - 0.05, 5.6], scale: [0.42, 0.62, 0.62] }], 1);
   const flag = painted(1.1, 0.6, (c, W, H) => {
     c.fillStyle = '#c9c4b4';
     c.fillRect(0, 0, W, H);

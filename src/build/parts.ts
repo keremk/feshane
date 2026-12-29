@@ -106,8 +106,11 @@ export function lantern(b: Build, at: V3, turn = 0, inside = false) {
     for (const s of [-1, 1]) b.add(sweep([[s * 0.085, -0.32, 0], [s * 0.098, -0.24, 0], [s * 0.088, -0.15, 0], [s * 0.04, -0.125, 0]], 0.007, 6), iron, { tint: t });
   });
 }
+// Lanterns that hang still are scanned ones; they are set in place together at the end
+export const hung: { at: V3; turn: number; inside: boolean }[] = [];
 export function hang(b: Build, lamps: Lamps, at: V3, power: number, o: Parameters<Lamps['add']>[2] = {}, inside = false): Lamp {
-  lantern(b, at, at[0] * 3, inside);
+  hung.push({ at, turn: at[0] * 3, inside });
+  b.lathe([[0, 0], [0.008, 0.006], [0.011, 0.016], [0.009, 0.03], [0.004, 0.046], [0, 0.056]], finish.lamp, { at: [at[0], at[1] - 0.272, at[2]] }, 12);
   return lamps.add([at[0], at[1] - 0.25, at[2]], power, { room: inside ? 1 : 0, ...o });
 }
 // A flat board with lettering or painting on it

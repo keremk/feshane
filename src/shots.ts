@@ -20,7 +20,7 @@ export const shots: Shot[] = [
   { name: 'Out on the Haliç', note: 'What the raiders saw as they came in', x: 24, z: 96, y: 0.4, yaw: 0.3, pitch: 0.05, lens: 27 },
   { name: 'Riding beside Avniye', note: 'The loud one: her engine half mended, at full speed', x: 0, z: 0, y: 0.9, yaw: 0.1, pitch: 0.02, lens: 27, ride: [-14, 9] },
   { name: 'Under the iron columns', note: 'Down the nave from the door', x: 0.2, z: -2.2, yaw: 0, pitch: 0.02, lens: 21 },
-  { name: 'Racks of rifles', note: 'Confiscated Mausers, three double rows', x: 5.1, z: -6.4, yaw: -0.42, pitch: -0.05, lens: 24 },
+  { name: 'Racks of rifles', note: 'Confiscated Mausers, some racked, some just thrown down', x: 6.45, z: -6.2, yaw: -0.25, pitch: -0.1, lens: 24 },
   { name: 'Guns without breech blocks', note: 'The left side of the hall', x: -2.3, z: -11.6, yaw: 1.05, pitch: -0.06, lens: 24 },
   { name: 'Karaağaç, the raided depot', note: 'Across the Haliç, where the documented raid of October 1920 took place', x: 640, z: 392, y: 0.5, yaw: -2.62, pitch: 0.03, lens: 35 },
   { name: 'High over the quay', note: 'Crane shot of the whole depot', x: 74, z: 78, y: 26, yaw: 0.72, pitch: -0.16, lens: 21 },

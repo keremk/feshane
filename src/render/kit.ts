@@ -2,6 +2,8 @@
 // and a Build merges them into one mesh per material, so a detailed object costs few draw calls.
 import * as T from 'three';
 import { material, type Finish } from './materials.ts';
+import { casts } from './lamps.ts';
+import { measured } from './probes.ts';
 
 export type V3 = [number, number, number];
 export interface Put {
@@ -220,6 +222,9 @@ function dress(mesh: T.Mesh, f: Finish, opt: { cast?: boolean; receive?: boolean
   mesh.castShadow = (opt.cast ?? true) && !f.glass;
   mesh.receiveShadow = opt.receive ?? true;
   if (opt.reflect ?? true) mesh.layers.enable(1);
+  // what throws the shadows of lamps, and what light bounces from
+  if (mesh.castShadow) mesh.layers.enable(casts);
+  if (!f.glass && f.glow === undefined) mesh.layers.enable(measured);
   mesh.matrixAutoUpdate = false;
   if (f.glass) mesh.renderOrder = 5;
 }

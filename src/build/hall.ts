@@ -1,4 +1,5 @@
 // The great weaving hall behind the gate: walls of rubble and brick, Belgian iron columns, saw-tooth roof.
+import { Stock } from '../render/models.ts';
 import * as T from 'three';
 import { Build, matrix, random, ball } from '../render/kit.ts';
 import { finish, shared } from '../render/materials.ts';
@@ -134,12 +135,14 @@ function roof() {
   const g = Math.hypot(1.04, ridge - eaves - 0.15),
     t = Math.atan2(1.04, ridge - eaves - 0.15);
   b.add(new T.PlaneGeometry(depth, g).rotateY(Math.PI / 2).rotateZ(t), finish.glass, { at: [4.62, (eaves + ridge) / 2 + 0.06, zm] });
-  for (let z = Z + 0.75; z < -0.7; z += 0.65) b.bar([4.12, ridge, z], [5.12, eaves + 0.12, z], 0.017, finish.steelIn, {}, 4, 0.03);
-  for (const f of [0.02, 0.5, 0.98]) b.box(0.05, 0.06, depth, finish.steelIn, { at: [4.12 + f, ridge - f * (ridge - eaves - 0.1), zm] });
+  for (let z = Z + 0.75; z < -0.7; z += 0.65) b.bar([4.12, ridge, z], [5.12, eaves + 0.12, z], 0.017, finish.barIn, {}, 4, 0.03);
+  for (const f of [0.02, 0.5, 0.98]) b.box(0.05, 0.06, depth, finish.truss, { at: [4.12 + f, ridge - f * (ridge - eaves - 0.1), zm] });
+  // upstand below the glass
+  b.box(0.03, 0.2, depth, finish.truss, { at: [5.1, eaves + 0.07, zm] });
   // light steel trusses on the column lines
   for (let i = 0; i <= 12; ++i) {
     const z = -0.4 - bayZ * i - (i === 0 ? 0.45 : 0),
-      s = finish.steelIn,
+      s = finish.truss,
       e = eaves - 0.12;
     b.bar([0, e, z], [bayX, e, z], 0.035, s, {}, 4, 0.05);
     b.bar([0, e, z], [4.1, ridge - 0.1, z], 0.03, s, {}, 4, 0.045);
@@ -151,45 +154,28 @@ function roof() {
     b.box(0.3, 0.26, 0.012, s, { at: [4.06, ridge - 0.16, z] });
   }
   // purlins and the long beam from column to column
-  for (const f of [0.12, 0.37, 0.62, 0.87]) b.box(0.055, 0.09, depth, finish.steelIn, { at: [4.1 * f, eaves + (ridge - eaves) * f - 0.09, zm] });
-  b.box(0.12, 0.24, depth, finish.steelIn, { at: [bayX, eaves - 0.24, zm] });
+  for (const f of [0.12, 0.37, 0.62, 0.87]) b.box(0.055, 0.09, depth, finish.truss, { at: [4.1 * f, eaves + (ridge - eaves) * f - 0.09, zm] });
+  b.box(0.12, 0.24, depth, finish.truss, { at: [bayX, eaves - 0.24, zm] });
   return b.instances(Array.from({ length: 25 }, (_, i) => matrix({ at: [-X + i * bayX, 0, 0] })));
 }
 function columns(ticks: Context['ticks']) {
-  const b = new Build('Columns'),
-    f = finish.column;
-  // moulded foot, tapering shaft, the box that carried the line shaft, raised letters, and the head
-  b.box(0.42, 0.05, 0.42, f, { at: [0, 0.025, 0] });
-  b.lathe([[0.2, 0], [0.2, 0.05], [0.165, 0.09], [0.185, 0.13], [0.165, 0.17], [0.135, 0.2], [0.128, 0.24]], f, { at: [0, 0.05, 0] }, 12);
-  b.rod(0.122, 3.0, f, { at: [0, 0.28, 0], uvScale: 1 }, 14, 0.112);
-  b.box(0.3, 0.05, 0.34, f, { at: [0, 3.27, 0] }, 0.01);
-  b.box(0.24, 0.62, 0.28, f, { at: [0, 3.6, 0] }, 0.012);
-  b.box(0.3, 0.05, 0.34, f, { at: [0, 3.93, 0] }, 0.01);
-  for (const s of [-1, 1]) {
-    b.box(0.05, 0.56, 0.1, f, { at: [s * 0.14, 3.6, 0] }, 0.008);
-    for (const y of [3.4, 3.8]) b.add(ball(0.018, 5, 3), f, { at: [s * 0.168, y, 0] });
-  }
-  b.rod(0.1, 0.62, f, { at: [0, 3.95, 0] }, 10, 0.096);
-  b.lathe([[0.097, 0], [0.12, 0.02], [0.12, 0.05], [0.1, 0.07], [0.13, 0.15], [0.2, 0.2], [0.2, 0.24]], f, { at: [0, 4.42, 0] }, 10);
-  const parts: T.Matrix4[][] = Array.from({ length: 8 }, () => []);
+  const s = new Stock({ inside: true, far: [3.2, 11] });
   for (const [i, x] of columnsX.entries())
-    for (const z of columnsZ) {
-      parts[Math.floor(i / 6) + (z < -22 ? 4 : 0)].push(matrix({ at: [x, 0, z] }));
+    for (const [k, z] of columnsZ.entries()) {
+      s.put('column', { at: [x, 0, z], turn: [0, ((i * 7 + k * 3) % 2) * Math.PI, 0] });
       solid(x - 0.16, x + 0.16, z - 0.16, z + 0.16);
     }
-  const all = new T.Group();
-  for (const p of parts) all.add(b.instances(p, { reflect: false }));
-  // From the yard, the walls hide all but the first rows
+  const all = s.crowds();
+  // From far out nobody sees them
   ticks.push(() => {
-    const e = shared.camera.value.elements,
-      yard = e[14] > 0.5 && e[13] < 4.6;
-    all.children.forEach((g, i) => (g.visible = !yard || (i < 4 && (e[14] < 40 || i === 1 || i === 2))));
+    const e = shared.camera.value.elements;
+    all.visible = e[14] < 40 && e[13] < 20;
   });
   return all;
 }
 function floor() {
   const b = new Build('Hall floor');
-  b.box(X * 2 - 1.2, 0.2, -Z - 1.2, finish.floor, { at: [0, -0.1, Z / 2], uvScale: 1.9 });
-  b.box(3, 0.22, 1.6, finish.floor, { at: [0, -0.1, -0.2], uvScale: 1.9 });
+  b.box(X * 2 - 1.2, 0.2, -Z - 1.2, finish.floor, { at: [0, -0.1, Z / 2] });
+  b.box(3, 0.22, 1.6, finish.floor, { at: [0, -0.1, -0.2] });
   return b.finish({ cast: false });
 }

@@ -1,7 +1,9 @@
 import * as T from 'three';
 import { Film } from './render/film.ts';
-import { Lamps } from './render/lamps.ts';
-import { openWorkshop, shared } from './render/materials.ts';
+import { casts, Lamps } from './render/lamps.ts';
+import { countLamps, dropScans, layGround, loadScans, openWorkshop, shared } from './render/materials.ts';
+import { Probes } from './render/probes.ts';
+import { loadModels, sortCrowds } from './render/models.ts';
 import { Rain } from './render/rain.ts';
 import { Sky } from './render/sky.ts';
 import { Walk } from './render/walk.ts';
@@ -22,18 +24,19 @@ gl.shadowMap.enabled = true;
 gl.shadowMap.type = T.PCFSoftShadowMap;
 gl.shadowMap.autoUpdate = true;
 gl.info.autoReset = false;
-openWorkshop(gl);
 
 const scene = new T.Scene(),
   camera = new T.PerspectiveCamera(40, 1, 0.08, 7000),
   sky = new Sky(gl),
-  lamps = new Lamps(scene),
+  lamps = new Lamps(),
+  probes = new Probes(),
   film = new Film(gl, lamps, sky.uniforms.uNoise.value!),
   water = new Water(sky, lamps),
   walk = new Walk(camera, canvas),
   rain = new Rain(lamps, film.airUniforms.uAmb, film.airUniforms.uKeyCol),
   yard = new Mirror(0, 0.5, true),
   key = new T.DirectionalLight(0xffffff, 1);
+openWorkshop(gl, lamps, probes);
 key.castShadow = true;
 key.shadow.mapSize.set(4096, 4096);
 key.shadow.camera.left = key.shadow.camera.bottom = -112;
@@ -116,16 +119,16 @@ export function apply() {
   film.airUniforms.uMist.value = 0.055 * calm * calm * w.haze * (1 - day1 * 0.7) * (1 - w.rain * 0.7);
   exposure = T.MathUtils.lerp(T.MathUtils.lerp(5.6, 4.6, Math.min(1, moon * 2)), 0.8, Math.max(day1, dusk * 0.55));
   scene.environment = sky.environment();
-  scene.environmentIntensity = 1;
-  lamps.refresh();
+  // The eye at night sees more than the light meter: film gets the same from a sky lit a little stronger
+  scene.environmentIntensity = T.MathUtils.lerp(3.2, 1, Math.max(day1, dusk));
   for (const l of ctx.still) l.shadow.needsUpdate = true;
 }
 
 // The picture holds its rate: resolution follows the time a frame takes
-let scale = 1,
+let scale = 0.75,
   slow = 0,
   quick = 0;
-const cap = 1900000;
+const cap = 2900000;
 function fit() {
   const w = canvas.clientWidth || innerWidth,
     h = canvas.clientHeight || innerHeight,
@@ -133,7 +136,7 @@ function fit() {
     k = Math.min(1, Math.sqrt(cap / (w * h * ratio * ratio))) * ratio;
   gl.setSize(Math.round(w * k), Math.round(h * k), false);
   const s = scale;
-  film.resize(Math.round(w * k * s), Math.round(h * k * s));
+  film.resize(Math.round(w * k * s), Math.round(h * k * s), Math.round(w * k), Math.round(h * k));
   water.resize(film.size.x, film.size.y);
   yard.resize(film.size.x, film.size.y);
   camera.aspect = w / h;
@@ -169,6 +172,7 @@ export function go(s: Shot) {
     s = { ...s, x, z, yaw: Math.atan2(x - ctx.loud.x, z - ctx.loud.z) + s.yaw };
   }
   walk.set(s.x, s.z, s.yaw, s.pitch ?? 0, s.y);
+  film.cut();
   if (s.lens) film.look.lens = s.lens;
   if (s.day) state.day = s.day;
   if (s.hour !== undefined) state.hour = s.hour;
@@ -193,12 +197,25 @@ function shows(level: number, there: (x: number, z: number) => boolean) {
     }
   return false;
 }
+// The shadows of moon and headlights are drawn when they have changed, from the coarse copies that throw them
+const drawer = new T.PerspectiveCamera(1, 1, 0.01, 0.02),
+  nothing = new T.WebGLRenderTarget(1, 1);
+drawer.position.y = -500;
+drawer.layers.enable(casts);
+function moonlight() {
+  if (!key.shadow.needsUpdate && !ctx.still.some((l) => l.shadow.needsUpdate)) return;
+  drawer.updateMatrixWorld();
+  gl.setRenderTarget(nothing);
+  gl.render(scene, drawer);
+}
 export function draw(to: T.WebGLRenderTarget | null = null, screen?: T.Vector2, both = true) {
   gl.info.reset();
   lens();
   camera.updateMatrixWorld();
+  film.aim(camera);
   shared.camera.value.copy(camera.matrixWorld);
-  gl.getDrawingBufferSize(new T.Vector2());
+  sortCrowds(camera);
+  moonlight();
   const p = camera.position,
     inside = inHall(p.x, p.y, p.z);
   const wet = !inside && p.y > 0.1 && p.y < 14 && p.z < 60 && shows(0, (x, z) => z < 34 && Math.hypot(x - p.x, z - p.z) < 150),
@@ -207,7 +224,7 @@ export function draw(to: T.WebGLRenderTarget | null = null, screen?: T.Vector2, 
   shared.pool.value = null;
   // Two mirrors, drawn by turns: each is one frame old at most
   turn ^= 1;
-  if (sea && (both || turn || !wet)) water.draw(gl, scene, camera);
+  if (sea && (both || turn)) water.draw(gl, scene, camera);
   if (wet) {
     if (both || !turn) {
       water.mesh.visible = false;
@@ -238,7 +255,9 @@ export async function still(wide: number) {
   film.resize(w, tall);
   water.resize(w, tall);
   yard.resize(w, tall);
-  draw(to, new T.Vector2(w, tall));
+  for (film.gathered = 1; film.gathered <= 32; ++film.gathered) draw(to, new T.Vector2(w, tall));
+  film.gathered = 0;
+  film.cut();
   const px = new Uint8ClampedArray(w * tall * 4);
   gl.readRenderTargetPixels(to, 0, 0, w, tall, px);
   to.dispose();
@@ -311,7 +330,8 @@ function step(now: number, raw: number) {
   ride(dt);
   walk.tick(dt);
   scene.updateMatrixWorld();
-  lamps.tick(time, dt, camera.position);
+  lamps.tick(time, camera.position);
+  lamps.renew(gl, scene, camera.position);
   sky.tick(time, dt, Math.hypot(...weather.vector), film.size.y / 900);
   rain.tick();
   sound.tick(camera, ctx.loud, weather, dt);
@@ -326,7 +346,7 @@ function step(now: number, raw: number) {
   if (ms && !hold.on) {
     slow = ms > 34 ? slow + 1 : 0;
     quick = ms < 20 ? quick + 1 : 0;
-    if (slow > 20 && scale > 0.7) ((scale = Math.max(0.7, scale * 0.9)), (slow = 0));
+    if (slow > 20 && scale > 0.5) ((scale = Math.max(0.5, scale * 0.92)), (slow = 0));
     if (quick > 90 && scale < 1) ((scale = Math.min(1, scale * 1.08)), (quick = 0));
   }
   if (Math.floor(now / 1000) !== Math.floor((now - raw * 1000) / 1000)) keep();
@@ -340,17 +360,25 @@ async function open() {
     said = document.querySelector('#step')!,
     bar = document.querySelector<HTMLProgressElement>('#done')!;
   const pause = () => new Promise((r) => setTimeout(r, 0));
+  await loadScans((k) => ((said.textContent = 'Unpacking stone, wood and iron'), (bar.value = k * 0.3)));
+  await loadModels((k) => ((said.textContent = 'Fetching the arms and the stores'), (bar.value = 0.3 + k * 0.1)));
+  await pause();
+  layGround();
   for (const [i, [name, build]] of steps.entries()) {
     said.textContent = name;
-    bar.value = i / steps.length;
+    bar.value = 0.4 + (0.6 * i) / steps.length;
     await pause();
     const t = performance.now();
-    build(ctx);
+    await build(ctx);
     if (import.meta.env.DEV) console.info(name, Math.round(performance.now() - t), 'ms');
   }
   said.textContent = 'Lighting the lamps';
   bar.value = 1;
   await pause();
+  dropScans();
+  scene.updateMatrixWorld();
+  lamps.cast(gl, scene);
+  await probes.load(`${import.meta.env.BASE_URL}light.bin`);
   const was = sessionStorage.getItem(place);
   if (was) {
     const s = JSON.parse(was);
@@ -363,6 +391,19 @@ async function open() {
   last = performance.now();
   loading.classList.add('away');
 }
+// Measures the bounced light again, after walls or lamps have moved. The result belongs in public/light.bin
+async function measure(bounces = 3) {
+  const was = { env: scene.environmentIntensity, pause: hold.pause };
+  hold.pause = true;
+  scene.environmentIntensity = 0;
+  countLamps(true);
+  const out = await probes.measure(gl, scene, lamps, bounces, (s) => console.info(s));
+  countLamps(false);
+  scene.environmentIntensity = was.env;
+  hold.pause = was.pause;
+  if (import.meta.env.DEV) await fetch('/keep/light.bin', { method: 'POST', body: new Blob([out]) });
+  return out.length;
+}
 requestAnimationFrame(tick);
 void open();
-if (import.meta.env.DEV) Object.assign(window, { feshane: { walk, film, sound, still, ctx, state, apply, go, shots, stops, gl, scene, camera, lamps, water, key, sky, draw, hold, run: (n = 30) => { for (let i = 0; i < n; ++i) step(performance.now(), 1); return ready; }, info: () => ({ calls: gl.info.render.calls, tris: gl.info.render.triangles, size: film.size.toArray(), scale, gpu: clock.last }) } });
+if (import.meta.env.DEV) Object.assign(window, { feshane: { walk, film, sound, still, ctx, probes, countLamps, measure, state, apply, go, shots, stops, gl, scene, camera, lamps, water, key, sky, draw, hold, run: (n = 30) => { for (let i = 0; i < n; ++i) step(performance.now(), 1); return ready; }, fix: (v: number) => { scale = v; }, info: () => ({ calls: gl.info.render.calls, tris: gl.info.render.triangles, size: film.size.toArray(), scale, gpu: clock.last }) } });

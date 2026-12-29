@@ -51,7 +51,8 @@ export class Sky {
       }),
     );
     this.dome.frustumCulled = false;
-    this.dome.renderOrder = -10;
+    // last of all that is solid: only what nothing hides is worked out
+    this.dome.renderOrder = 9;
     this.dome.layers.enable(1);
     const r = random(1920);
     this.catalog = [...stars];

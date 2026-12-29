@@ -9,7 +9,7 @@ import type { Context } from '../world.ts';
 import { hang } from './parts.ts';
 
 export const face = 1.6;
-const gilt: Finish = { surface: 'brass', wet: 0.6, free: true, color: 0xd9b25a, rough: 0.9 };
+const gilt: Finish = { surface: 'brass', wet: 0.6, free: true, color: 0xa98c50, rough: 1.15 };
 const dark = 0x1c2622;
 const right = ['مهر رخشان خلافت شه انجم لشکر', 'ایلدی جند ظفرپیکرینی سرتاپا', 'صنع تدبیر ترقی اثر لطفندن', 'بریسی تاج مجوهر بریسی سرتاسر', 'اسکی فسخانه‌یی توسیع ایدرك قیلدی جدید'],
   left = ['آسمانجاه حمید خان مقدس دیهیم', 'جامه پوش نسق نور نظام و تنظیم', 'منبع ثوب جیوش اولدی بو بنای عظیم', 'قیلدی مختار ایکی تاریخ مکمل ترقیم', 'جندینه یاپدی چوقه فابریقه‌سی شاه کریم'];

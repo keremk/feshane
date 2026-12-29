@@ -25,6 +25,15 @@ export class Film {
   private fog!: T.WebGLRenderTarget;
   private fog2!: T.WebGLRenderTarget;
   private full!: T.WebGLRenderTarget;
+  // The picture so far and the one before it, at the size of the screen
+  private past!: [T.WebGLRenderTarget, T.WebGLRenderTarget];
+  private flip = 0;
+  private fresh = true;
+  private before = new T.Matrix4();
+  private jitter = new T.Vector2();
+  // Frames gathered for a still; 0 while the camera walks
+  gathered = 0;
+  out = new T.Vector2();
   private down: T.WebGLRenderTarget[] = [];
   private up: T.WebGLRenderTarget[] = [];
   private quad = new T.Mesh(new T.PlaneGeometry(2, 2));
@@ -51,7 +60,7 @@ export class Film {
       uAmb: { value: new T.Color() },
       uFog: { value: 0.003 },
       uMist: { value: 0.03 },
-      uDust: { value: 0.0036 },
+      uDust: { value: 0.0026 },
       uFrame: { value: 0 },
       uTime: shared.time,
       uWind2: shared.wind,
@@ -73,6 +82,7 @@ export class Film {
           float R=.75,scr=R/(-p.z*uTan)*.5;scr=min(scr,.16);
           // A 4 by 4 pattern: the box blur after it, 8 wide, cancels it exactly
           vec2 c4=mod(floor(gl_FragCoord.xy),4.);float ig=(mod(c4.x*5.+c4.y*2.+mod(c4.x+c4.y,2.)*8.,16.)+.5)/16.,ir=(mod(c4.x*3.+c4.y*4.+1.,16.)+.5)/16.;
+          ig=fract(ig+uFrame*.61803);ir=fract(ir+uFrame*.7549);
           float o=0.;const int S=3,K=5;
           for(int s=0;s<S;s++){float a=(float(s)+ig)*3.14159/float(S);vec2 dir=vec2(cos(a),sin(a));
             for(int g=-1;g<=1;g+=2){float hz=0.;
@@ -107,6 +117,40 @@ export class Film {
           gl_FragColor=vec4(c*f.a+f.rgb,1.);}`,
         { tScene: { value: null }, tAo: { value: null }, tFog: { value: null }, tDepth: { value: null }, nf: { value: new T.Vector2() }, hs: { value: new T.Vector2() } },
       ),
+      // Many frames make one: each is drawn a fraction of a pixel aside, and what the last frames saw is carried along
+      // with the movement of the camera, unless the new frame shows that it has changed
+      steady: pass(
+        `varying vec2 vUv;uniform sampler2D tNow,tPast,tDepth;uniform vec2 inRes,outRes,jit;uniform mat4 uInvProj,uInvView,uBefore;uniform float uEv,uFresh,uGather;
+        vec3 squeeze(vec3 c){c*=uEv;return c/(1.+max(c.r,max(c.g,c.b)));}
+        vec3 open1(vec3 c){return c/(max(1.-max(c.r,max(c.g,c.b)),.004)*uEv);}
+        vec3 ycc(vec3 c){return vec3(dot(c,vec3(.25,.5,.25)),dot(c,vec3(.5,0.,-.5)),dot(c,vec3(-.25,.5,-.25)));}
+        vec3 rgb(vec3 c){float t=c.x-c.z;return vec3(t+c.y,c.x+c.z,t-c.y);}
+        vec3 past(vec2 uv){ // Catmull-Rom with five looks
+          vec2 q=uv*outRes,c=floor(q-.5)+.5,f=q-c,w0=f*(-.5+f*(1.-.5*f)),w1=1.+f*f*(-2.5+1.5*f),w2=f*(.5+f*(2.-1.5*f)),w3=f*f*(-.5+.5*f),w12=w1+w2;
+          vec2 a=(c-1.)/outRes,b=(c+w2/w12)/outRes,d=(c+2.)/outRes;
+          vec4 s=vec4(texture2D(tPast,vec2(b.x,a.y)).rgb,1.)*w12.x*w0.y+vec4(texture2D(tPast,vec2(a.x,b.y)).rgb,1.)*w0.x*w12.y+vec4(texture2D(tPast,b).rgb,1.)*w12.x*w12.y
+            +vec4(texture2D(tPast,vec2(d.x,b.y)).rgb,1.)*w3.x*w12.y+vec4(texture2D(tPast,vec2(b.x,d.y)).rgb,1.)*w12.x*w3.y;
+          return max(s.rgb/s.a,0.);}
+        void main(){
+          vec2 q=vUv*inRes-jit,b=floor(q)+.5;float up=outRes.x/inRes.x;
+          vec3 m1=vec3(0.),m2=vec3(0.),now=vec3(0.),lo=vec3(9.),hi=vec3(-9.);float W=0.,best=0.,zn=2.;vec2 un=vUv;
+          for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){vec2 o=vec2(x,y),u=(b+o)/inRes;vec3 c=ycc(squeeze(texture2D(tNow,u).rgb));
+            float z=texture2D(tDepth,u).r;if(z<zn){zn=z;un=u;}
+            vec2 d=b+o-q;float w=exp(-2.29*dot(d,d)*mix(1.,up,.5));now+=c*w;W+=w;best=max(best,exp(-2.*dot(d,d)*up*up));m1+=c;m2+=c*c;lo=min(lo,c);hi=max(hi,c);}
+          now/=W;
+          if(uGather>0.){vec3 h=ycc(squeeze(texture2D(tPast,vUv).rgb));gl_FragColor=vec4(open1(rgb(mix(h,now,1./uGather))),1.);return;}
+          vec4 v=uInvProj*vec4(un*2.-1.,zn*2.-1.,1.);vec4 k=uBefore*(uInvView*vec4(v.xyz/v.w,1.));
+          vec2 go=k.xy/k.w*.5+.5-(un+jit/inRes),old=vUv+go;
+          if(uFresh>.5||k.w<=0.||any(lessThan(old,vec2(0.)))||any(greaterThan(old,vec2(1.)))){gl_FragColor=vec4(open1(clamp(rgb(now),0.,.996)),1.);return;}
+          m1/=9.;m2/=9.;float speed=length(go*outRes);
+          vec3 sd=sqrt(max(m2-m1*m1,0.)),half1=sd*mix(1.9,1.15,min(speed*.12,1.))+.0025;
+          vec3 h=ycc(squeeze(past(old))),e=(h-m1)/half1;float f=max(abs(e.x),max(abs(e.y),abs(e.z)));vec3 h1=f>1.?m1+(h-m1)/f:h;
+          float a=mix(.030,.095,best);a=max(a,min(.16,speed*.0035));
+          // a point that flickers keeps its mean
+          float d1=abs(now.x-h1.x)/max(max(now.x,h1.x),.06);a*=mix(1.,.45,d1);
+          gl_FragColor=vec4(open1(clamp(rgb(mix(h1,now,a)),0.,.996)),1.);}`,
+        { tNow: { value: null }, tPast: { value: null }, tDepth: { value: null }, inRes: { value: new T.Vector2() }, outRes: { value: new T.Vector2() }, jit: { value: this.jitter }, uInvProj: this.airUniforms.uInvProj, uInvView: this.airUniforms.uInvView, uBefore: { value: this.before }, uEv: { value: 1 }, uFresh: { value: 1 }, uGather: { value: 0 } },
+      ),
       down: pass(
         `varying vec2 vUv;uniform sampler2D t;uniform vec2 px;uniform float first;
         vec3 g(vec2 o){vec3 c=texture2D(t,vUv+o*px).rgb;return first>.5?c/(1.+max(c.r,max(c.g,c.b))*.12):c;}
@@ -122,7 +166,7 @@ export class Film {
         { t: { value: null }, b: { value: null }, px: { value: new T.Vector2() }, k: { value: 1 } },
       ),
       print: pass(
-        `varying vec2 vUv;uniform sampler2D t,tGlare;uniform vec2 res;uniform float uExposure,uGrain,uTime,uBars,uWarm,uContrast,uSat,uGlare;
+        `varying vec2 vUv;uniform sampler2D t,tGlare;uniform vec2 res;uniform float uExposure,uGrain,uTime,uBars,uWarm,uContrast,uSat,uGlare,uSharp;
         float h(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
         // AgX, after Troy Sobotka; fit by Benjamin Wrensch
         vec3 curve(vec3 x){vec3 x2=x*x,x4=x2*x2;return 15.5*x4*x2-40.14*x4*x+31.96*x4-6.868*x2*x+.4298*x2+.1191*x-.00232;}
@@ -136,6 +180,9 @@ export class Film {
           // a trace of lateral colour, as in an old lens
           vec2 ca=q*r2*.0035;
           vec3 c=vec3(texture2D(t,u+ca).r,texture2D(t,u).g,texture2D(t,u-ca).b);
+          // a little edge back, held inside what the neighbours show
+          vec2 e1=1./vec2(textureSize(t,0));vec3 n0=texture2D(t,u+vec2(e1.x,0.)).rgb,n1=texture2D(t,u-vec2(e1.x,0.)).rgb,n2=texture2D(t,u+vec2(0.,e1.y)).rgb,n3=texture2D(t,u-vec2(0.,e1.y)).rgb;
+          vec3 mn=min(c,min(min(n0,n1),min(n2,n3))),mx=max(c,max(max(n0,n1),max(n2,n3)));c=clamp(c+(c*4.-n0-n1-n2-n3)*uSharp,mn,mx);
           vec3 g=texture2D(tGlare,u).rgb;
           c=mix(c,g,uGlare);c+=g*vec3(1.,.36,.12)*.014;
           c*=uExposure*vec3(1.+uWarm*.10,1.,1.-uWarm*.12);
@@ -150,28 +197,55 @@ export class Film {
           gl_FragColor=vec4(s,1.);}`,
         {
           t: { value: null }, tGlare: { value: null }, res: { value: new T.Vector2() }, uExposure: { value: 1 }, uGrain: { value: 1 }, uTime: shared.time, uBars: { value: 0 },
-          uWarm: { value: 0 }, uContrast: { value: 1 }, uSat: { value: 1 }, uGlare: { value: 0.07 },
+          uWarm: { value: 0 }, uContrast: { value: 1 }, uSat: { value: 1 }, uGlare: { value: 0.07 }, uSharp: { value: 0.16 },
         },
       ),
     };
     this.resize(4, 4);
   }
-  resize(w: number, h: number) {
-    if (this.size.x === w && this.size.y === h) return;
-    this.size.set(w, h);
-    for (const t of [this.scene, this.ao, this.ao2, this.fog, this.fog2, this.full, ...this.down, ...this.up]) t?.dispose();
-    this.scene?.depthTexture?.dispose();
-    const depth = new T.DepthTexture(w, h, T.UnsignedIntType);
-    this.scene = half(w, h, { depthBuffer: true, samples: 4, depthTexture: depth });
-    this.ao = half(w / 2, h / 2, { type: T.UnsignedByteType });
-    this.ao2 = this.ao.clone();
-    this.fog = half(w / 2, h / 2);
-    this.fog2 = this.fog.clone();
-    this.full = half(w, h);
-    this.down = [];
-    this.up = [];
-    for (let i = 1; i <= levels; ++i) this.down.push(half(w >> i, h >> i));
-    for (let i = 1; i < levels; ++i) this.up.push(half(w >> i, h >> i));
+  // w, h: what is drawn; W, H: what is shown
+  resize(w: number, h: number, W = w, H = h) {
+    if (this.size.x !== w || this.size.y !== h) {
+      this.size.set(w, h);
+      for (const t of [this.scene, this.ao, this.ao2, this.fog, this.fog2, this.full]) t?.dispose();
+      this.scene?.depthTexture?.dispose();
+      const depth = new T.DepthTexture(w, h, T.UnsignedIntType);
+      this.scene = half(w, h, { depthBuffer: true, samples: 4, depthTexture: depth });
+      this.ao = half(w / 2, h / 2, { type: T.UnsignedByteType });
+      this.ao2 = this.ao.clone();
+      this.fog = half(w / 2, h / 2);
+      this.fog2 = this.fog.clone();
+      this.full = half(w, h);
+    }
+    if (this.out.x !== W || this.out.y !== H) {
+      this.out.set(W, H);
+      for (const t of [...(this.past ?? []), ...this.down, ...this.up]) t.dispose();
+      this.past = [half(W, H), half(W, H)];
+      this.down = [];
+      this.up = [];
+      for (let i = 1; i <= levels; ++i) this.down.push(half(W >> i, H >> i));
+      for (let i = 1; i < levels; ++i) this.up.push(half(W >> i, H >> i));
+      this.fresh = true;
+    }
+  }
+  // The next picture has nothing in common with the last
+  cut() {
+    this.fresh = true;
+  }
+  // Moves the camera's picture by part of a pixel, another part for each frame
+  aim(camera: T.PerspectiveCamera) {
+    this.frame = (this.frame + 1) % 64;
+    const part = (i: number, b: number) => {
+        let f = 1,
+          v = 0;
+        for (; i > 0; i = Math.floor(i / b)) v += (f /= b) * (i % b);
+        return v;
+      },
+      i = 1 + (this.frame % 32);
+    this.jitter.set(part(i, 2) - 0.5, part(i, 3) - 0.5);
+    camera.projectionMatrix.elements[8] += (2 * this.jitter.x) / this.size.x;
+    camera.projectionMatrix.elements[9] += (2 * this.jitter.y) / this.size.y;
+    camera.projectionMatrixInverse.copy(camera.projectionMatrix).invert();
   }
   private run(name: string, to: T.WebGLRenderTarget | null) {
     this.quad.material = this.mats[name];
@@ -185,7 +259,6 @@ export class Film {
       set = (name: string, v: Record<string, unknown>) => {
         for (const k in v) m[name].uniforms[k].value = v[k];
       };
-    this.frame = (this.frame + 1) % 64;
     a.uFrame.value = this.frame;
     a.tDepth.value = d;
     a.uInvProj.value.copy(camera.projectionMatrixInverse);
@@ -215,7 +288,15 @@ export class Film {
     set('mix', { tScene: this.scene.texture, tAo: this.ao.texture, tFog: this.fog.texture, tDepth: d, nf });
     m.mix.uniforms.hs.value.set(hw, hh);
     this.run('mix', this.full);
-    let from = this.full;
+    const shown = this.past[(this.flip ^= 1)];
+    set('steady', { tNow: this.full.texture, tPast: this.past[this.flip ^ 1].texture, tDepth: d, inRes: size, outRes: this.out, uEv: this.look.exposure * 0.6, uFresh: this.fresh ? 1 : 0, uGather: this.gathered });
+    this.run('steady', shown);
+    this.fresh = false;
+    this.before.copy(camera.projectionMatrix);
+    this.before.elements[8] -= (2 * this.jitter.x) / size.x;
+    this.before.elements[9] -= (2 * this.jitter.y) / size.y;
+    this.before.multiply(camera.matrixWorldInverse);
+    let from = shown;
     this.down.forEach((t, i) => {
       set('down', { t: from.texture, first: i ? 0 : 1 });
       m.down.uniforms.px.value.set(1 / from.width, 1 / from.height);
@@ -230,7 +311,7 @@ export class Film {
     }
     const l = this.look;
     // the glare of all levels added is brighter than the picture by their number
-    set('print', { t: this.full.texture, tGlare: from.texture, uExposure: l.exposure, uGrain: l.grain, uBars: l.bars, uWarm: l.warmth, uContrast: l.contrast, uSat: l.saturation, uGlare: 0.028 });
+    set('print', { t: shown.texture, tGlare: from.texture, uExposure: l.exposure, uGrain: l.grain, uBars: l.bars, uWarm: l.warmth, uContrast: l.contrast, uSat: l.saturation, uGlare: 0.028 });
     m.print.uniforms.res.value.copy(screen ?? size);
     this.run('print', to);
   }
