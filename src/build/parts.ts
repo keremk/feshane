@@ -37,10 +37,9 @@ export const cornice = (h: number, out: number): [number, number][] => [
   [0, 0], [out * 0.22, 0], [out * 0.22, h * 0.16], [out * 0.36, h * 0.26], [out * 0.42, h * 0.42], [out * 0.62, h * 0.5], [out * 0.78, h * 0.56], [out * 0.8, h * 0.74], [out * 0.96, h * 0.82], [out, h * 0.9], [out, h], [-0.05, h],
 ];
 // The stone band around the head of an arch
-export function archivolt(b: Build, o: Opening, t: number, depth: number, z: number, f: Finish, foot = 0) {
+export function archivolt(b: Build, o: Opening, t: number, depth: number, z: number, f: Finish, foot = 0, seg = 20) {
   const r = o.w / 2,
-    rise = o.rise ?? r,
-    seg = 20;
+    rise = o.rise ?? r;
   for (const [a, w, d] of [[0, t * 0.62, depth * 0.7], [t * 0.62, t * 0.38, depth]] as const) {
     const outer: [number, number][] = [],
       inner: [number, number][] = [];
@@ -108,10 +107,17 @@ export function lantern(b: Build, at: V3, turn = 0, inside = false) {
 }
 // Lanterns that hang still are scanned ones; they are set in place together at the end
 export const hung: { at: V3; turn: number; inside: boolean }[] = [];
-export function hang(b: Build, lamps: Lamps, at: V3, power: number, o: Parameters<Lamps['add']>[2] = {}, inside = false): Lamp {
-  hung.push({ at, turn: at[0] * 3, inside });
-  b.lathe([[0, 0], [0.008, 0.006], [0.011, 0.016], [0.009, 0.03], [0.004, 0.046], [0, 0.056]], finish.lamp, { at: [at[0], at[1] - 0.272, at[2]] }, 12);
-  return lamps.add([at[0], at[1] - 0.25, at[2]], power, { room: inside ? 1 : 0, ...o });
+// Retain the corners in local metres after Build combines all the wicks.
+// The volume shader reads this attribute to intersect a ray with each lamp.
+const flameBox = new T.BoxGeometry(.036, .054, .034);
+flameBox.setAttribute('color', flameBox.getAttribute('position'));
+export function wick(b: Build, at: V3) {
+  b.add(flameBox, finish.wick, { at: [at[0], at[1] - .249, at[2]] });
+}
+export function hang(b: Build, lamps: Lamps, at: V3, power: number, o: Parameters<Lamps['add']>[2] & { turn?: number } = {}, inside = false): Lamp {
+  hung.push({ at, turn: o.turn ?? at[0] * 3, inside });
+  wick(b, at);
+  return lamps.add([at[0], at[1] - 0.25, at[2]], power, { room: inside ? 1 : 0, lantern: true, ...o });
 }
 // A flat board with lettering or painting on it
 export function painted(w: number, h: number, draw: (c: CanvasRenderingContext2D, W: number, H: number) => void, o: { px?: number; rough?: number; metal?: number; room?: number; alpha?: boolean } = {}) {
@@ -209,3 +215,48 @@ export function chimney(b: Build, x: number, z: number, w: number, h: number, ro
     b.box(w * 0.94, 0.3, w * 0.94, finish.stone, { at: [x, h - 0.1, z] }, 0.04);
   }
 }
+
+// Three continuous hemp strands. Carry the frame along the line, so the
+// twist follows the bend of a coil or the turn over a gunwale.
+export function hawser(b: Build, points: V3[], radius: number) {
+  const centre = new T.CatmullRomCurve3(points.map((p) => new T.Vector3(...p)));
+  centre.arcLengthDivisions = Math.max(640, points.length * 22);
+  const length = centre.getLength(), steps = Math.ceil(length / (.77 * radius));
+  const strands: T.Vector3[][] = [[], [], []];
+  const normal = new T.Vector3(0, 1, 0), cross = new T.Vector3();
+  if (Math.abs(centre.getTangentAt(0).y) > .9) normal.set(1, 0, 0);
+  for (let k = 0; k <= steps; ++k) {
+    const u = k / steps, tangent = centre.getTangentAt(u), p = centre.getPointAt(u);
+    normal.addScaledVector(tangent, -normal.dot(tangent)).normalize();
+    cross.crossVectors(tangent, normal);
+    strands.forEach((s, j) => {
+      const t = 2 * Math.PI * (u * length / (radius * 10) + j / 3);
+      s.push(p.clone().addScaledVector(normal, radius * .492 * Math.cos(t)).addScaledVector(cross, radius * .492 * Math.sin(t)));
+    });
+  }
+  strands.forEach((s, i) => {
+    const strand = new T.CatmullRomCurve3(s);
+    strand.arcLengthDivisions = steps * 2;
+    b.add(new T.TubeGeometry(strand, steps, radius * .55, 6), finish.rope, {
+      tint: [0xe3c7a2, 0xccbba5, 0xffe6c1][i], uvScale: 1.93,
+    });
+  });
+}
+
+// A fallen plane leaf. Slightly cupped with five pointed lobes, reusable
+// in the trees and on the stones.
+export function planeLeaf() {
+  const outline = [[0, -6], [-3, -5], [-8, -6], [-5, -2], [-10, 4], [-4, 3],
+    [0, 11], [3, 3], [9, 5], [6, -1.5], [8, -5.5], [3, -5]];
+  const p = [0, .0028, 0], idx: number[] = [];
+  outline.forEach(([x, z], i) => {
+    p.push(x * .01, .001 * Math.abs(x) + .0021 * Math.sin(z + x) + (z > 7 ? .014 : 0), z * .01);
+    idx.push(0, i + 1, (i + 1) % outline.length + 1);
+  });
+  const g = new T.BufferGeometry();
+  g.setAttribute('position', new T.Float32BufferAttribute(p, 3));
+  g.setIndex(idx);
+  g.computeVertexNormals();
+  return g;
+}
+export const leafSkin: Finish = { ...finish.canvas, bump: .62, both: true, wet: .69 };

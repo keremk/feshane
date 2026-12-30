@@ -35,6 +35,7 @@ const lampsOf = {
   tender: { r: 0.118, at: [[-0.41, 1.02, 2.165], [0.41, 1.02, 2.165]] },
   bike: { r: 0.078, at: [[0, 0.86, 0.645]] },
 } as const;
+const reflector = { ...finish.steel, glow: 0xffc880, power: .7 };
 export function park(s: Stock, kind: keyof typeof lampsOf, m: T.Matrix4, o: { number?: string; lit?: boolean; hood?: boolean } = {}) {
   s.put(kind, m);
   if (kind === 'lorry') {
@@ -47,11 +48,13 @@ export function park(s: Stock, kind: keyof typeof lampsOf, m: T.Matrix4, o: { nu
   for (const p of at)
     b.within({ at: p as unknown as V3, turn: [PI / 2, 0, 0] }, () => {
       if (o.lit) {
-        // an acetylene flame before a mirror
-        b.lathe([[0, -r * 0.6], [r * 0.5, -r * 0.42], [r * 0.93, 0]], finish.lamp, {}, 32);
-        b.add(new T.SphereGeometry(r * 0.2, 14, 10), finish.lamp, { at: [0, -r * 0.2, 0] });
-      } else b.lathe([[0, -r * 0.6], [r * 0.5, -r * 0.42], [r * 0.93, 0]], finish.steel, {}, 32);
-      b.lathe([[0, r * 0.12], [r * 0.5, r * 0.09], [r * 0.93, 0]], finish.glass, {}, 32);
+        // The concave reflector faces out. The flame and its image in the
+        // silvered bowl are much brighter than the edge of the glass.
+        b.lathe([[r * .927, .002], [r * .75, -r * .16], [r * .55, -r * .29], [r * .38, -r * .39]], reflector, {}, 32);
+        b.lathe([[r * .38, -r * .39], [r * .18, -r * .43], [0, -r * .45]], finish.lamp, {}, 32);
+        b.add(new T.SphereGeometry(r * .17, 14, 10), finish.lamp, { at: [0, -r * .2, 0], scale: [1, 1, 1.65] });
+      } else b.lathe([[r * .93, 0], [r * .5, -r * .42], [0, -r * .6]], finish.steel, {}, 32);
+      b.lathe([[r * .93, .005], [r * .5, r * .12], [0, r * .14]], finish.glass, {}, 32);
     });
   g.add(b.finish());
   const on = (mesh: T.Mesh, p: V3, turn: V3 = [0, 0, 0]) => {

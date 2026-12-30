@@ -12,8 +12,11 @@ export interface Lamp {
   flicker: number;
   // Moves with a boat
   on?: T.Object3D;
+  // The light stays ashore, but its downward shadow follows a moored boat.
+  overBoat?: boolean;
   local?: T.Vector3;
   shadow?: boolean;
+  lantern?: boolean;
   level: number;
   lit: boolean;
   tile: number;
@@ -48,13 +51,20 @@ export class Lamps {
     // place and tile; colour and reach
     uL: { value: Array.from({ length: most }, () => new T.Vector4(0, -99, 0, -1)) },
     uLC: { value: Array.from({ length: most }, () => new T.Vector4()) },
+    uLantern: { value: new Float32Array(most) },
     uLampMap: { value: null as T.Texture | null },
     uLampFrame: { value: 0 },
+    uHullLight: { value: new T.Matrix4() },
+    uHullCentre: { value: new T.Vector3(0, -100, 0) },
   };
   private map: T.WebGLRenderTarget;
   private eye = new T.PerspectiveCamera((Math.atan(spread) * 360) / Math.PI, 1, zNear, zFar);
   private flat = new T.MeshBasicMaterial({ side: T.DoubleSide, colorWrite: false, polygonOffset: true, polygonOffsetFactor: 1.5, polygonOffsetUnits: 3 });
   private turn = 0;
+  private daylight = new T.OrthographicCamera(-10, 10, 5.5, -5.5, 1, 33);
+  private heading = new T.Vector3();
+  private localLight = new T.Matrix4();
+  private toHull = new T.Matrix4();
   constructor() {
     const depth = new T.DepthTexture(side * tile, side * tile, T.UnsignedShortType);
     depth.compareFunction = T.LessEqualCompare;
@@ -63,6 +73,41 @@ export class Lamps {
     this.map.scissorTest = true;
     this.light.uLampMap.value = depth;
     this.eye.layers.set(casts);
+    this.daylight.layers.set(casts);
+  }
+  // The moving launch cannot be part of the static sunlight on the bank.
+  // The last two unused tiles of the lamp atlas hold a close shadow for
+  // her instead. In hull coordinates only a change of heading or lighting
+  // needs a redraw. Roll and translation still track every frame.
+  launch(gl: T.WebGLRenderer, scene: T.Scene, hull: T.Matrix4, key: T.Vector3) {
+    const { daylight: eye, light, toHull, map } = this;
+    toHull.copy(hull).invert();
+    const dir = eye.position.copy(key).transformDirection(toHull);
+    light.uHullCentre.value.setFromMatrixPosition(hull);
+    if (this.heading.distanceToSquared(dir) > .00054) {
+      this.heading.copy(dir);
+      // The projection's long dimension follows the keel.
+      eye.up.set(-dir.y, dir.x, 0).normalize().transformDirection(hull);
+      const target = new T.Vector3(0, 2, 0).applyMatrix4(hull);
+      eye.position.copy(target).addScaledVector(key, 17);
+      eye.lookAt(target);
+      eye.updateMatrixWorld();
+      this.localLight.set(.5,0,0,.5, 0,.5,0,.5, 0,0,.5,.5, 0,0,0,1)
+        .multiply(eye.projectionMatrix).multiply(eye.matrixWorldInverse).multiply(hull);
+      const before = gl.getRenderTarget(), over = scene.overrideMaterial;
+      try {
+        scene.overrideMaterial = this.flat;
+        map.viewport.set((side - 2) * tile, (side - 1) * tile, tile * 2, tile);
+        map.scissor.copy(map.viewport);
+        gl.setRenderTarget(map);
+        gl.clear(false, true, false);
+        gl.render(scene, eye);
+      } finally {
+        scene.overrideMaterial = over;
+        gl.setRenderTarget(before);
+      }
+    }
+    light.uHullLight.value.multiplyMatrices(this.localLight, toHull);
   }
   add(at: [number, number, number], power = 3, o: Partial<Omit<Lamp, 'at' | 'color'>> & { color?: number } = {}) {
     const n = this.all.filter((l) => l.tile >= 0).length,
@@ -73,7 +118,9 @@ export class Lamps {
         reach: o.reach ?? 9 + power * 2.2,
         room: o.room ?? 0,
         flicker: o.flicker ?? 0.12,
+        lantern: o.lantern,
         on: o.on,
+        overBoat: o.overBoat,
         local: o.on ? new T.Vector3(...at) : undefined,
         level: 1,
         lit: true,
@@ -107,9 +154,17 @@ export class Lamps {
     for (const l of this.all) if (l.tile >= 0) for (let f = 0; f < 6; ++f) this.face(gl, scene, l, f);
   }
   // Lamps on boats swing, so their views are renewed one by one
-  renew(gl: T.WebGLRenderer, scene: T.Scene, eye: T.Vector3) {
+  renew(gl: T.WebGLRenderer, scene: T.Scene, eye: T.Vector3, cut = false) {
+    for (const l of this.all) if (l.overBoat && l.tile >= 0 && l.at.distanceToSquared(eye) < 24 * 24)
+      this.face(gl, scene, l, 3);
     const m = this.all.filter((l) => l.on && l.tile >= 0 && l.at.distanceTo(eye) < 40);
     if (!m.length) return;
+    if (cut) {
+      // A tracking shot may begin on the opposite side of the harbour.
+      for (const l of m) for (let face = 0; face < 6; ++face) this.face(gl, scene, l, face);
+      this.turn = 0;
+      return;
+    }
     this.turn = (this.turn + 1) % (m.length * 6);
     this.face(gl, scene, m[Math.floor(this.turn / 6)], this.turn % 6);
   }
@@ -142,6 +197,7 @@ export class Lamps {
       const { l } = q,
         k = l.power * l.level * T.MathUtils.smoothstep(end, q.d, q.d * 1.15);
       uL.value[i].set(l.at.x, l.at.y, l.at.z, l.tile);
+      this.light.uLantern.value[i] = l.lantern ? 1 : 0;
       uLC.value[i].set(l.color.r * k, l.color.g * k, l.color.b * k, l.reach);
       if (i < near) {
         this.air.uLampPos.value[i].set(l.at.x, l.at.y, l.at.z, l.room);
@@ -153,6 +209,15 @@ export class Lamps {
 // How much of a lamp a point sees. d runs from the lamp to the point
 export const lampSight = `
 uniform highp sampler2DShadow uLampMap;uniform float uLampFrame;
+uniform vec3 uHullCentre;
+uniform mat4 uHullLight;
+float launchShadow(vec3 at){
+  if(any(greaterThan(abs(at-uHullCentre),vec3(13.,8.,13.))))return 1.;
+  vec3 q=(uHullLight*vec4(at,1.)).xyz;
+  if(any(greaterThan(abs(q-.5),vec3(.498))))return 1.;
+  q.xy=(q.xy*vec2(2.,1.)+vec2(${side-2}.,${side-1}.))/${side}.;
+  return texture(uLampMap,vec3(q.xy,q.z-.00014));
+}
 float lampSeen(vec3 d,float id,float turn){
   vec3 a=abs(d);float m,f;vec2 q;
   if(a.x>=a.y&&a.x>=a.z){m=a.x;f=d.x>0.?0.:1.;q=vec2(d.x>0.?d.z:-d.z,d.y);}
@@ -160,10 +225,15 @@ float lampSeen(vec3 d,float id,float turn){
   else{m=a.z;f=d.z>0.?4.:5.;q=vec2(d.z>0.?-d.x:d.x,d.y);}
   if(m<${zNear.toFixed(2)})return 1.;
   q=q/(m*${spread.toFixed(3)})*.5+.5;
-  float z=${((zFar + zNear) / (zFar - zNear)).toFixed(7)}-${((2 * zFar * zNear) / (zFar - zNear)).toFixed(7)}/m;z=z*.5+.5;
+  float z=${((zFar + zNear) / (zFar - zNear)).toFixed(7)}-${((2 * zFar * zNear) / (zFar - zNear)).toFixed(7)}/m;z=min(.99997,z*.5+.5);
   float i=id*6.+f;vec2 t=vec2(mod(i,${side}.),floor(i/${side}.));float s=0.;
+  #ifdef WATER_GLINT
+  // The moving surface already spreads each highlight over many pixels.
+  return texture(uLampMap,vec3((t+clamp(q,.0015,.9985))/${side}.,z));
+  #else
   float r=(1.3+m*.22)/${tile}.;
   for(int k=0;k<5;k++){float b=turn*6.2832+float(k)*2.39996,w=sqrt((float(k)+.5)/5.)*r;
     s+=texture(uLampMap,vec3((t+clamp(q+vec2(cos(b),sin(b))*w,.0015,.9985))/${side}.,z));}
   return s*.2;
+  #endif
 }`;

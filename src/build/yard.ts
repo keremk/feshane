@@ -9,15 +9,18 @@ import { solid, solidTurned } from '../render/walk.ts';
 import type { Context } from '../world.ts';
 import { hang, painted, planks, roofOver, sash } from './parts.ts';
 import { Smoke } from '../render/smoke.ts';
+import { brazierFire } from '../render/brazier.ts';
 import { park, parked } from './vehicles.ts';
+import { landing, windfall } from './landing.ts';
+import { oilskin, shippingMarks } from './cargo.ts';
 import { rut, soil } from './soil.ts';
 
-export const board = (w: number, h: number, lines: [string, number, string?][], ground = '#b9b19a', ink = '#1d1c19') =>
+export const board = (w: number, h: number, lines: [string, number, string?][], ground = '#aba18a', ink = '#26231f') =>
   painted(w, h, (c, W, H) => {
     c.fillStyle = ground;
     c.fillRect(0, 0, W, H);
     c.strokeStyle = ink;
-    c.lineWidth = H * 0.018;
+    c.lineWidth = H * 0.012;
     c.strokeRect(H * 0.05, H * 0.05, W - H * 0.1, H * 0.9);
     c.textAlign = 'center';
     c.textBaseline = 'middle';
@@ -27,18 +30,31 @@ export const board = (w: number, h: number, lines: [string, number, string?][], 
       const px = H * s * 0.78;
       c.fillStyle = ink;
       c.direction = script ? 'rtl' : 'ltr';
-      c.font = script ? `${px}px "DecoType Naskh","Geeza Pro",serif` : `600 ${px}px "Gill Sans","Helvetica Neue",Arial,sans-serif`;
-      const m = c.measureText(t).width;
-      if (m > W * 0.86) c.font = c.font.replace(/[\d.]+px/, `${(px * W * 0.86) / m}px`);
-      c.fillText(t, W / 2, y + H * s * 0.5);
+      c.font = script ? `${px}px "DecoType Naskh","Geeza Pro",serif` : `bold ${px}px "Times New Roman",serif`;
+      c.fillText(t, W / 2, y + H * s * 0.53, W * 0.84);
       y += H * s;
     }
-    // age
+    // Thin coats of paint on sawn boards. Chipping follows the grain and
+    // gathers where the planks meet, across the letters as well as the field.
     const r = random(W + H);
-    for (let i = 0; i < 260; ++i) {
-      c.fillStyle = `rgba(60,42,26,${r() * 0.16})`;
-      c.fillRect(r() * W, r() * H, r() * W * 0.02, r() * H * 0.12);
+    const courses = Math.max(2, Math.round(h / 0.235));
+    for (let i = 0; i < courses; i++) {
+      const y = Math.floor(H * i / courses);
+      c.fillStyle = `rgba(46,27,12,${r() * 0.13})`;
+      c.fillRect(0, y, W, H / courses);
+      c.fillStyle = '#36291ed0';
+      c.fillRect(0, y, W, H * 0.0045);
+      c.fillStyle = '#f3e4c47d';
+      c.fillRect(0, y + H * 0.0045, W, 1);
     }
+    for (let i = 0; i < 4300; i++) {
+      const x = r() * W, y = r() * H;
+      const split = (y * courses / H) % 1 < 0.022 || Math.min(x, W - x, y, H - y) < 0.025 * H;
+      c.fillStyle = r() < 0.6 ? '#473325' : '#ddcba6';
+      c.globalAlpha = split ? 0.66 : 0.18 * r();
+      c.fillRect(x, y, W * 0.105 * r() ** 3 + 1, r() * 1.6 + (split ? 1 : 0));
+    }
+    c.globalAlpha = 1;
   }, { px: 768 });
 
 const { PI } = Math;
@@ -74,7 +90,7 @@ export function yard(c: Context) {
   // the lorry that is being loaded shines on the quay
   [-0.57, 0.57].forEach((x, i) => {
     const at = new T.Vector3(x, 1.22, 2.72).applyMatrix4(lit),
-      dir = new T.Vector3(0, -0.13, 1).normalize().transformDirection(lit);
+      dir = new T.Vector3(0, -0.105, 1).normalize().transformDirection(lit);
     c.spots[i].pos.set(at.x, at.y, at.z, 0);
     c.spots[i].dir.set(dir.x, dir.y, dir.z, 0.93);
     c.spots[i].col.set(1, 0.8, 0.54, 60);
@@ -87,8 +103,10 @@ export function yard(c: Context) {
   beam.shadow.mapSize.set(2048, 2048);
   beam.shadow.camera.near = 0.3;
   beam.shadow.camera.far = 48;
-  beam.shadow.bias = -0.0015;
-  beam.shadow.normalBias = 0.03;
+  // With a 30 cm near plane, even a .001 bias detaches a wheel's shadow
+  // by nearly a metre on the far side of the puddles.
+  beam.shadow.bias = -0.00006;
+  beam.shadow.normalBias = 0.012;
   beam.shadow.autoUpdate = false;
   beam.shadow.needsUpdate = true;
   beam.layers.enable(1);
@@ -146,32 +164,52 @@ export function yard(c: Context) {
   solid(65.9, 68.2, 7.8, 9.2, 0.7);
 
   // --- Chests and boxes on the way to the boat
-  const pile = (x: number, z: number, nx: number, ny: number, nz: number, turn = 0, kind: 'chest' | 'crate' = 'chest') => {
-    const [w, h, d] = kind === 'chest' ? [1.3, 0.462, 0.57] : [0.88, 0.334, 0.45],
+  const dockLights: V3[] = [], stencils = shippingMarks();
+  const pile = (x: number, z: number, nx: number, ny: number, nz: number, turn = 0, kind: 'chest' | 'crate' = 'chest', lit = false, covered = false) => {
+    const [w, h, d] = kind === 'chest' ? [1.33, 0.464, 0.61] : [0.9, 0.348, 0.48],
       m = matrix({ at: [x, 0.0, z], turn: [0, turn, 0] }),
       wood = new T.Color().setHSL(0.085, 0.14, 0.5 + r() * 0.2);
     for (let i = 0; i < nx; ++i) for (let q = 0; q < nz; ++q) {
-      const top = Math.max(1, ny - Math.floor(r() * 2.2));
-      let dx = j(0.06),
-        dz = j(0.05),
-        t = j(0.07);
+      const carriesLight = lit && i === nx - 1 && q === 1;
+      const top = covered && !i ? 2 : Math.max(carriesLight ? ny : 1, ny - Math.floor(r() * 2.2));
+      let dx = j(0.025), dz = j(0.015), t = j(0.025);
       for (let k = 0; k < top; ++k) {
-        ((dx += j(0.03)), (dz += j(0.03)), (t += j(0.06)));
-        const open = k === top - 1 && r() < 0.14;
-        big.put(open ? (kind === 'chest' ? 'chestopen' : 'tray') : kind, m.clone().multiply(matrix({ at: [(i - (nx - 1) / 2) * w + dx, k * h, (q - (nz - 1) / 2) * d + dz], turn: [0, t + (k === top - 1 && r() < 0.3 ? j(0.5) : 0) + (r() < 0.5 ? PI : 0), 0] })), wood);
+        dx += j(0.014); dz += j(0.01); t += j(0.018);
+        const last = k === top - 1;
+        const open = last && r() < 0.14 && !carriesLight && !(covered && !i);
+        const pose = m.clone().multiply(matrix({
+          at: [(i - (nx - 1) / 2) * w + dx, k * h, (q - (nz - 1) / 2) * d + dz],
+          turn: [0, t + (last && r() < 0.3 ? j(0.09) : 0) + (r() < 0.5 ? PI : 0), 0],
+        }));
+        const tone = wood.clone().multiplyScalar(0.74 + 0.46 * Math.sin(4 * i + 83 * q + k * 5 + x) ** 2);
+        big.put(open ? (kind === 'chest' ? 'chestopen' : 'tray') : kind, pose, tone);
+        if (z > 20) stencils.add(pose, kind === 'chest');
+        if (last && carriesLight) {
+          const p = new T.Vector3(-.2, .439 + .368, .06).applyMatrix4(pose);
+          dockLights.push([p.x, p.y, p.z]);
+        }
       }
     }
+    if (covered) b.within({ at: [x, 0, z], turn: [0, turn, 0] }, () =>
+      b.within({ at: [-w, 0, 0] }, () => oilskin(b)));
     solidTurned(x, z, nx * w, nz * d, turn, ny * h);
   };
-  pile(10.5, 29.6, 2, 3, 3, 0.05);
+  pile(10.65, 29.78, 2, 3, 3, -.36, 'chest', true);
   pile(17.8, 30.2, 1, 2, 3, 0.4);
-  pile(6.2, 30.4, 3, 3, 2, -0.1, 'crate');
-  pile(-13.5, 29.8, 2, 3, 4, 0.02);
+  pile(6.01, 30.5, 3, 3, 2, .19, 'crate', false, true);
+  pile(-13.5, 29.8, 2, 3, 4, 0.02, 'chest', true);
   pile(-18.6, 28.4, 3, 4, 4, 0.1, 'crate');
-  pile(-4.9, 5.0, 1, 2, 2, 1.5);
-  pile(5.4, 6.8, 2, 2, 2, 0.2, 'crate');
+  pile(-4.3, 1.05, 1, 2, 2, 1.5);
+  pile(7.5, 1.28, 2, 2, 2, 0.2, 'crate');
   pile(28, 27.5, 2, 3, 3, -0.06);
-  for (const [x, z, t] of [[13.4, 28.3, 0.7], [8.1, 27.6, 1.9], [2.4, 26.8, 0.2]] as const) (big.put('chest', { at: [x, 0, z], turn: [0, t, 0] }, 0x9a8c74), solidTurned(x, z, 1.25, 0.5, t, 0.5));
+  const marks = stencils.finish();
+  c.views.push(eye => { marks.visible = !eye || (Math.abs(eye.position.x - 6) < 60 && Math.abs(eye.position.z - 29) < 37); });
+  all.add(marks);
+  small.put('sack1', { at: [6.8, -.015, 29.4], turn: [0, -.62, 0] }, 0xb5a089)
+    .put('sack3', { at: [6.47, -.016, 29.12], turn: [0, .48, .016] }, 0x9c916d)
+    .put('sack0', { at: [6.63, .112, 29.36], turn: [.126, .37, -.07] }, 0xbfaf8f);
+  litter.put('litter1', { at: [5.82, .008, 29.17], turn: [0, .48, 0] }, 0xb2a285);
+  for (const [x, z, t] of [[14.39, 29.02, .7], [8.1, 27.6, 1.9], [2.4, 26.8, .2]] as const) (big.put('chest', { at: [x, 0, z], turn: [0, t, 0] }, 0x9a8c74), solidTurned(x, z, 1.25, 0.5, t, 0.5));
   // one was dropped
   small.put('chestopen', matrix({ at: [4.6, 0.24, 24.4], turn: [0, 0.9, 0] }).multiply(matrix({ turn: [1.45, 0, 0] })), 0x9a8c74).put('chestlid', { at: [5.6, 0.01, 24.9], turn: [0.03, 0.3, 0] }, 0x9a8c74);
   for (let i = 0; i < 8; ++i) small.put('rifle', matrix({ at: [4.2 + j(0.5), 0.05 + i * 0.012, 25.0 + j(0.35)], turn: [PI / 2 + j(0.04), 2.2 + j(0.5), 0] }).multiply(matrix({ turn: [0, PI / 2 + j(0.3), 0] })).multiply(matrix({ at: [0, -0.62, 0] })), old());
@@ -185,7 +223,7 @@ export function yard(c: Context) {
   big.put('heapA', { at: [21.4, 0, 26.6], turn: [0, 0.8, 0] }, 0x6f6a4e).put('heapB', { at: [-10.6, 0, 27.6], turn: [0, 2, 0] }, 0x7d7558).put('heapB', { at: [46.2, 0, 11.8], turn: [0, 1, 0] }, 0x6a654c);
 
   // --- Barrels, ropes, buckets
-  for (const [x, z, k] of [[24.2, 29.8, 'barrel'], [25.0, 30.4, 'barrelb'], [25.1, 29.5, 'cask'], [-24, 30.4, 'barrel'], [-23.2, 31, 'cask'], [70, 26, 'barrelb'], [70.8, 26.4, 'barrel'], [70.3, 25.2, 'cask'], [-9.2, 4.2, 'barrelb'], [-9.9, 3.5, 'barrel'], [12.2, 1.3, 'cask'], [23.6, 21.9, 'barrel']] as const) {
+  for (const [x, z, k] of [[24.2, 29.8, 'barrel'], [25.0, 30.4, 'barrelb'], [25.1, 29.5, 'cask'], [-24, 30.4, 'barrel'], [-23.2, 31, 'cask'], [70, 26, 'barrelb'], [70.8, 26.4, 'barrel'], [70.3, 25.2, 'cask'], [-8.37, 1.28, 'barrelb'], [-7.71, 1.12, 'barrel'], [12.2, 1.3, 'cask'], [23.6, 21.9, 'barrel']] as const) {
     small.put(k, { at: [x, -0.02, z], turn: [j(0.03), r() * 6, j(0.03)], scale: 0.82 }, old());
     solid(x - 0.3, x + 0.3, z - 0.3, z + 0.3, 0.9);
   }
@@ -211,14 +249,15 @@ export function yard(c: Context) {
   };
   bags(10.6, 4.6, 13.8, 4.6, 7);
   bags(13.9, 4.8, 13.9, 2.2, 7);
-  bags(4.9, 3.6, 7.4, 4.1, 6);
+  bags(6.7, 8.15, 9.2, 8.65, 6);
   small.put('maxim', { at: [12.2, 0, 3.4], turn: [0, 0.2, 0] });
-  big.put('sentry', { at: [4.0, 0, 3.4], turn: [0, 0.12, 0.02] }, 0xa8a088);
-  solid(3.5, 4.6, 2.9, 4.0, 2.4);
+  big.put('sentry', { at: [4.1, 0, 7.93], turn: [0, 0.12, 0.02] }, 0xa8a088);
+  solid(3.56, 4.65, 7.39, 8.47, 2.4);
 
   // the guards' hut near the water, a stove inside
   const hx = 26,
     hz = 19.4;
+  c.rain.roof(3, hx - 2.52, hx + 2.52, hz - 1.77, hz + 1.77, 3.05);
   b.within({ at: [hx, 0, hz], turn: [0, -0.18, 0] }, () => {
     const t = 0x6f6a56;
     for (const [x, z, w, turn] of [[0, 1.6, 4.6, 0], [0, -1.6, 4.6, Math.PI], [2.3, 0, 3.2, Math.PI / 2], [-2.3, 0, 3.2, -Math.PI / 2]] as const)
@@ -226,9 +265,25 @@ export function yard(c: Context) {
         const door = turn === 0;
         if (door) {
           planks(b, -1.62, 0, 1.36, 2.3, 0, finish.boards, r, t);
-          planks(b, 1.42, 0, 1.76, 2.3, 0, finish.boards, r, t);
-          planks(b, -0.2, 2.0, 1.5, 0.3, 0, finish.boards, r, t);
-          b.within({ at: [-0.92, 0, 0], turn: [0, -0.9, 0] }, () => planks(b, 0.45, 0.02, 0.88, 1.96, 0, finish.boards, r, 0x5d6350));
+          planks(b, 1.15, 0, 2.3, 2.3, 0, finish.boards, r, t);
+          planks(b, -.47, 2, .94, .3, 0, finish.boards, r, t);
+          for (const x of [-.97, .03]) b.box(.083, 2.08, .11, finish.timber, { at: [x, 1.04, 0], tint: 0x72583d, uvTurn: true }, .006);
+          b.box(1.11, .13, .12, finish.timber, { at: [-.47, 2.065, 0], tint: 0x866c50 }, .006);
+          b.box(1.18, .088, .33, finish.timber, { at: [-.47, -.11, .256], tint: 0x957958 }, .012);
+          b.within({ at: [-.917, 0, -.047], turn: [0, .775, 0] }, () => {
+            const wood = 0x737453;
+            planks(b, .445, .024, .886, 1.96, 0, finish.boards, r, wood, .005, .045);
+            for (const y of [.27, 1.72]) {
+              b.box(.86, .126, .037, finish.timber, { at: [.44, y, .039], tint: wood }, .004);
+              b.box(.42, .048, .014, finish.iron, { at: [.165, y, .062] }, .004);
+              b.rod(.021, .16, finish.iron, { at: [-.019, y - .08, .057] }, 8);
+              for (const x of [.072, .263, .35, .63, .793])
+                b.bar([x, y, .05], [x, y, x < .4 ? .079 : .064], .009, finish.iron, {}, 7);
+            }
+            b.box(.114, 1.50, .031, finish.timber, { at: [.445, .994, .037], turn: [0, 0, -.527], tint: wood }, .003);
+            b.box(.105, .17, .025, finish.iron, { at: [.799, 1.04, .033] }, .008);
+            b.add(sweep([[.806, .982, .04], [.806, .99, .104], [.806, 1.107, .104], [.806, 1.11, .04]], .012, 8), finish.brass);
+          });
         } else {
           planks(b, -w / 4 - 0.22, 0, w / 2 - 0.44, 2.3, 0, finish.boards, r, t);
           planks(b, w / 4 + 0.22, 0, w / 2 - 0.44, 2.3, 0, finish.boards, r, t);
@@ -237,9 +292,16 @@ export function yard(c: Context) {
           sash(b, { x: 0, y: 1.0, top: 1.75, w: 0.86, rise: 0 }, 0, finish.timber, 0x57523f);
         }
       });
+    for (const s of [-1, 1]) {
+      for (const x of [-2.3, 2.3]) b.box(.099, 2.44, .092, finish.timber, { at: [x, 1.28, 1.6 * s], uvTurn: true, tint: 0x65543e }, .006);
+      b.box(5.43, .122, .065, finish.timber, { at: [0, 2.476, 1.998 * s], tint: 0x695a46 }, .004);
+      for (let i = 0; i < 9; ++i)
+        b.box(.086, .124, 2.17, finish.timber, { at: [-2.5 + .625 * i, 2.842, 1.02 * s], turn: [.422 * s, 0, 0], tint: 0x887558 });
+    }
     b.box(4.7, 0.16, 3.3, finish.boards, { at: [0, 0.08, 0], tint: 0x6b6152 });
     roofOver(b, -2.7, 2.7, -2.0, 2.0, 2.5, 0.9, finish.sheet, { hip: 0, along: 'x', gable: { f: finish.boards, inset: 0.4, tint: t } });
     b.rod(0.06, 1.6, finish.iron, { at: [1.4, 2.5, -0.6] }, 10);
+    for (const s of [-1, 1]) b.rod(.008, .119, finish.iron, { at: [1.4 + s * .06, 4.04, -.6] }, 6);
     b.lathe([[0.12, 0], [0.12, 0.02], [0.02, 0.12], [0, 0.12]], finish.iron, { at: [1.4, 4.12, -0.6] }, 12);
     // stove, table, bench
     b.lathe([[0, 0.12], [0.2, 0.12], [0.23, 0.2], [0.24, 0.7], [0.18, 0.78], [0.06, 0.82]], finish.iron, { at: [1.4, 0.15, -0.6] }, 16);
@@ -248,6 +310,8 @@ export function yard(c: Context) {
     b.box(1.2, 0.05, 0.7, finish.timber, { at: [-0.9, 0.92, -0.7], tint: 0x8c724d });
     for (const [x, z] of [[-1.4, -0.95], [-0.4, -0.95], [-1.4, -0.45], [-0.4, -0.45]]) b.box(0.06, 0.76, 0.06, finish.timber, { at: [x, 0.53, z], tint: 0x8c724d, uvTurn: true });
     b.box(1.5, 0.05, 0.3, finish.timber, { at: [-0.9, 0.58, 0.05], tint: 0x8c724d });
+    for (const x of [-1.46, -.34]) b.box(.064, .4, .265, finish.timber, { at: [x, .36, .05], tint: 0x8c724d });
+    for (const x of [1.27, 1.53]) for (const z of [-.72, -.48]) b.rod(.025, .172, finish.iron, { at: [x, .16, z] }, 8);
     b.lathe([[0, 0], [0.05, 0], [0.06, 0.06], [0.05, 0.12], [0.03, 0.14]], finish.brass, { at: [-0.7, 0.95, -0.7] }, 12);
   });
   solidTurned(hx, hz, 4.8, 3.4, -0.18, 3);
@@ -255,17 +319,14 @@ export function yard(c: Context) {
   hang(b, c.lamps, [hx - 0.1, 2.35, hz - 0.1], 4, { reach: 11 });
   small.put('brazier', { at: [21.2, 0, 21.6] });
   solid(20.9, 21.5, 21.3, 21.9, 0.9);
-  c.lamps.add([21.2, 1.0, 21.6], 3.2, { color: 0xff9a55, flicker: 0.32, reach: 11 });
+  c.lamps.add([21.2, .877, 21.6], 2.75, { color: 0xff944f, flicker: .21, reach: 10 });
+  const fire = brazierFire(c.noise);
+  fire.position.set(21.2, .78 + .162, 21.6);
+  all.add(fire);
   const smoke = new Smoke(46, { life: 12, size: 0.12, grow: 1.2, rise: 0.55, dark: 0.35, thick: 0.2 }, c.noise, c.air.uAmb, c.air.uKeyCol, c.lamps);
-  all.add(smoke.mesh);
-  let beat = 0;
-  c.ticks.push((_, dt) => {
-    beat += dt * 3.6;
-    if (beat < 1) return;
-    beat = 0;
-    if (Math.random() < 0.5) smoke.puff(hx + 1.27 + Math.random() * 0.05, 4.3, hz - 0.34, 0.8);
-    else smoke.puff(21.2 + (Math.random() - 0.5) * 0.2, 0.95, 21.6, 0.2);
-  });
+  // The flue turns with the hut. A hook at the roof holds the lamp.
+  b.bar([hx - .1, 3.34, hz - .1], [hx - .1, 2.34, hz - .1], .007, finish.ironIn);
+  all.add(smoke.stream([hx + 1.48, 4.27, hz - .34, 1], [21.2, .95, 21.6, .35]));
 
   // --- Lanterns on posts, and those the loaders put down
   const post = (x: number, z: number, power = 6, o: Parameters<typeof hang>[4] = {}, t = j(0.5)) => {
@@ -282,8 +343,7 @@ export function yard(c: Context) {
   post(-108, 29.4, 4.5);
   post(-162, 28.4, 4.5);
   post(64, 14.2, 4.5);
-  hang(b, c.lamps, [10.9, 1.76, 29.4], 2.4, { reach: 9 });
-  hang(b, c.lamps, [-13.1, 1.76, 29.9], 2.4, { reach: 9 });
+  for (const p of dockLights) hang(b, c.lamps, p, 2.4, { reach: 9 });
   hang(b, c.lamps, [-123.8, 3.5, 2.1], 4, { reach: 12 });
   b.bar([-123.8, 3.62, 1.5], [-123.8, 3.52, 2.12], 0.014, finish.iron);
 
@@ -320,7 +380,7 @@ export function yard(c: Context) {
   for (const drop of [0, 0.38, 0.76]) for (let i = 0; i + 1 < line.length; ++i) {
     const a = line[i],
       q = line[i + 1];
-    if (q[0] - a[0] > 6.5 || r() < 0.06) continue;
+    if (q[0] - a[0] > 6.5 || r() < 0.06 || (a[0] < -123.85 && q[0] >= -123.85)) continue;
     b.add(sweep([[a[0], Math.max(0.03, a[1] - drop), a[2]], [(a[0] + q[0]) / 2, Math.max(0.02, (a[1] + q[1]) / 2 - drop - 0.07 - r() * r() * 0.3), (a[2] + q[2]) / 2 + j(0.08)], [q[0], Math.max(0.03, q[1] - drop), q[2]]], 0.0028, 5, 14), finish.cord, { tint: 0x4a3226 });
   }
   // concertina wire on both sides of the road
@@ -409,15 +469,20 @@ export function yard(c: Context) {
     all.add(m);
     b.within({ at: [x, y, z], turn: [0, turn, 0] }, () => {
       b.box(w + 0.03, h + 0.03, 0.03, finish.timber, { at: [0, 0, -0.018], tint: 0x6b5d49 });
-      if (legs) for (const s of [-1, 1]) b.box(0.08, y + h / 2 + 0.1, 0.08, finish.timber, { at: [s * w * 0.36, (-y - h / 2 + 0.1) / 2 + h / 2 - 0.05, -0.07], tint: 0x6b5d49, uvTurn: true });
+      if (legs) for (const s of [-1, 1]) {
+        const post = s * w * 0.38, bottom = -y - 0.15, top = h / 2 - 0.03;
+        b.box(0.085, top - bottom, 0.085, finish.timber, { at: [post, (bottom + top) / 2, -0.075], tint: 0x6b5d49, uvTurn: true });
+        for (const edge of [-1, 1]) b.rod(0.014, 0.008, finish.iron, { at: [post, edge * h * 0.38, 0.002], turn: [PI / 2, 0, 0] }, 8);
+      }
     });
+    if (legs) solidTurned(x, z, w, 0.18, turn, y + h / 2);
   };
-  sign(board(1.7, 1.05, [['ALLIED ORDNANCE DEPOT', 0.2], ['OUT OF BOUNDS', 0.26], ['دخول ممنوعدر', 0.34, 'o']]), 7.6, 1.65, 17.4, 0.12, 1.7, 1.05);
+  sign(board(1.42, 0.88, [['ALLIED ORDNANCE DEPOT', 0.18], ['OUT OF BOUNDS', 0.24], ['دخول ممنوعدر', 0.34, 'o']]), 11.6, 1.38, 15.6, -0.34, 1.42, 0.88);
   sign(board(1.5, 0.5, [['دخول ممنوعدر', 0.7, 'o']]), -14, 1.5, 18.2, -0.08, 1.5, 0.5);
   sign(board(1.1, 0.55, [['No. 3 STORE', 0.36], ['GUN PARTS', 0.3]], '#58604f', '#d6cfb8'), -92.1, 4.3, 6.1, 0, 1.1, 0.55, false);
   sign(board(3.4, 0.62, [['فسخانهٔ عامره', 0.8, 'o']], '#23302b', '#d3b369'), -123.8, 4.05, 1.58, 0, 3.4, 0.62, false);
 
-  all.add(b.finish(), big.crowds(), small.crowds({ shell: { reflect: true, far: [2, 7] }, coil: { reflect: true, end: 60 } }), litter.crowds(), plants());
+  all.add(landing(c, small), windfall(), b.finish(), big.crowds(), small.crowds({ shell: { reflect: true, far: [2, 7] }, coil: { reflect: true, end: 60 } }), litter.crowds(), plants());
   return all;
 }
 const corrugated = () => {
@@ -440,7 +505,7 @@ function plants() {
   for (let x = -178; x < 84; x += step) for (let z = 0.45; z < 32; z += step) {
     const px = x + j(step * 0.6),
       pz = z + j(step * 0.6);
-    if (px < -72.5 && px > -112.5 && pz < 6.4) continue;
+    if ((px < -72.5 && px > -112.5 && pz < 6.4) || (Math.abs(px) < 10.1 && pz < 6.6)) continue;
     const s = soil(px, pz),
       far = Math.abs(px) > 60 ? 0.45 : 1,
       g = s.grass * far;
@@ -461,7 +526,7 @@ function plants() {
       x = wall ? -58 + r() * 138 : -170 + r() * 160,
       z = wall ? 0.35 + r() * r() * 1.6 : 18.4 + j(0.9),
       clump = Math.sin(x * 0.9) + Math.sin(x * 0.37 + 2);
-    if (Math.abs(x) < 6.5 || clump < 0.35) continue;
+    if (Math.abs(x) < 10.1 || clump < 0.35) continue;
     if (x < -72.5 && x > -112.5 && z < 6.4) continue;
     tall.put(pick(['nettle_tall_a', 'nettle_tall_b', 'nettle_medium_b', 'nettle_medium_a'] as const), { at: [x, -0.02, z], turn: [j(0.14), r() * 6.28, j(0.14)], scale: 2 + r() * 1.5 }, new T.Color().setHSL(0.2, 0.15, 0.55 + r() * 0.2));
   }

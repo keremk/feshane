@@ -1,11 +1,13 @@
 // The older works downstream of the hall, after the photograph taken from the Haliç in the late nineteenth century.
 // All of it was pulled down later. What the photograph doesn't show (backs, insides) is inferred.
 import * as T from 'three';
-import { Build, matrix, random } from '../render/kit.ts';
+import { Build, matrix, random, ring, sweep } from '../render/kit.ts';
 import { finish } from '../render/materials.ts';
 import { archivolt, chimney, cornice, gable, moulding, planks, roofOver, sash, slope, wall, type Opening } from './parts.ts';
 import { solid } from '../render/walk.ts';
 import type { Context } from '../world.ts';
+import { Smoke } from '../render/smoke.ts';
+import { loft } from './loft.ts';
 
 export function works(c: Context) {
   const all = new T.Group(),
@@ -60,7 +62,7 @@ export function works(c: Context) {
       mid = (x0 + x1) / 2;
     const up = [-6, -3.6, -1.2, 1.2, 3.6, 6].map((d) => ({ x: mid + d, y: 5.1, top: 7.0, w: 1.0, rise: 0 })),
       down = [-5.4, -2.7, 2.7, 5.4].map((d) => ({ x: mid + d, y: 1.1, top: 3.1, w: 1.15, rise: 0 }));
-    gable(b, x0, x1, 0, h, h + 4.1, z1, 0.55, lime, [...up, ...down, { x: mid, y: 0, top: 3.0, w: 1.7, rise: 0 }]);
+    gable(b, x0, x1, 0, h + .19, h + 4.24, z1, .55, finish.washedBrick, [...up, ...down, { x: mid, y: 0, top: 3.0, w: 1.7, rise: 0 }]);
     for (const o of [...up, ...down]) {
       sash(b, o, z1 - 0.25, finish.timber, 0x59503f, { rows: 3 });
       b.box(o.w + 0.24, 0.1, 0.2, finish.stone, { at: [o.x, o.y - 0.05, z1 + 0.04] }, 0.012);
@@ -68,6 +70,29 @@ export function works(c: Context) {
     }
     planks(b, mid, 0.05, 1.66, 2.9, z1 - 0.3, finish.boards, r, 0x4d4f45, 0.005, 0.05);
     b.box(2.6, 0.18, 1.1, finish.stone, { at: [mid, 0.07, z1 + 0.5] }, 0.03);
+    // Copper drainpipes, patched doors, raking bargeboards and a vent in
+    // the gable. The gable closes both pitches behind the drip edge.
+    b.box(1.97, .21, .19, finish.stone, { at: [mid, 3.08, z1 - .035] }, .016);
+    for (const s of [-1, 1]) {
+      const x = mid + s * 7.47;
+      b.box(.58, 8.06, .146, lime, { at: [x, 4.12, z1 + .044] });
+      b.box(6.6, .61, .22, finish.stone, { at: [mid + 4.1 * s, .286, z1 - .024] });
+      b.box(7.86, .182, .23, lime, { at: [mid + s * 3.88, 8.155, z1 + .041] }, .013);
+      b.bar([mid, 12.69, 2.248], [mid + 8.46 * s, 8.236, 2.248], .119, finish.timber, { tint: 0x56493a }, 6, .069);
+      b.bar([mid, 12.621, 1.56], [mid + 7.86 * s, 8.483, 1.56], .115, lime, {}, 4, .11);
+      b.add(sweep([[x, .24, 2.101], [x, .48, 1.738], [x, 1.29, 1.738], [x, 7.71, 1.738], [x + s * .54, 8, 1.738], [x + s * .77, 8.23, 1.738]], .077, 9, 32), finish.iron, { tint: 0x815341 });
+      for (const y of [.8, 2.65, 4.49, 6.87, 7.51])
+        b.rod(.089, .055, finish.iron, { at: [x, y, 1.738] });
+      for (const y of [.59, 2.54])
+        b.box(.613, .074, .034, finish.iron, { at: [mid + .535 * s, y, z1 - .264] });
+      b.add(ring(.079, .013, 14, 6), finish.iron, { at: [mid + s * .156, 1.32, 1.26] });
+    }
+    b.add(ring(.685, .105, 40, 8), finish.stone, { at: [mid, 9.91, z1 + .078] });
+    b.bar([mid, 9.91, z1], [mid, 9.91, z1 + .05], .667, finish.plain, { tint: 0x191313 }, 36);
+    for (let k = -4; k <= 4; ++k)
+      b.box(2 * Math.sqrt(.633 ** 2 - (k * .133) ** 2), .044, .123, finish.timber, {
+        at: [mid, 9.91 + .133 * k, z1 + .111], turn: [.62, 0, 0], tint: 0x594631,
+      });
     b.box(x1 - x0 + 0.1, 0.22, 0.1, lime, { at: [mid, 4.35, z1 + 0.04] });
     b.box(0.55, h, z1 - z0, lime, { at: [x0 + 0.28, h / 2, (z0 + z1) / 2] });
     b.box(0.55, h, z1 - z0, lime, { at: [x1 - 0.28, h / 2, (z0 + z1) / 2] });
@@ -78,7 +103,7 @@ export function works(c: Context) {
           b.box(1.1, 1.8, 0.05, finish.plain, { at: [0, y + 0.6, 0.0], tint: 0x15181a });
           sash(b, { x: 0, y: y - 0.3, top: y + 1.5, w: 1.1, rise: 0 }, 0.05, finish.timber, 0x59503f, { rows: 3 });
         });
-    roofOver(b, x0 - 0.7, x1 + 0.7, z0 - 0.6, z1 + 0.75, h - 0.1, 4.45, finish.tiles, { along: 'z', hip: 0 });
+    all.add(loft(c));
     // lantern on the ridge
     b.box(3.2, 1.7, 5.4, finish.siding, { at: [mid, h + 4.6, -16], tint: 0x8d8778 });
     roofOver(b, mid - 2.3, mid + 2.3, -19.4, -12.6, h + 5.4, 1.1, finish.tiles, {});
@@ -115,6 +140,8 @@ export function works(c: Context) {
       b.add(new T.ExtrudeGeometry(tri(a, a + half, h, h + 5, pair), { depth: 0.5, bevelEnabled: false }), lime, { at: [0, 0, z1 - 0.55] });
       for (const o of pair) sash(b, o, z1 - 0.3, finish.timber, 0x4b4439, { rows: 2 });
       roofOver(b, a - (s ? 0 : 0.4), a + half + (s ? 0.4 : 0), z0, z1 + 0.25, h - 0.02, 5.2, finish.sheet, { along: 'z', hip: 0 });
+      for (const d of [-1, 1])
+        b.bar([a + half / 2 + (s ? .2 : -.2), h + 5.16, z1 + .18], [a + half / 2 + d * half / 2, h + .056, z1 + .18], .192, finish.timber, { tint: 0x635443 }, 4, .24);
       // smoke louvre along the ridge
       b.box(1.8, 0.9, 34, finish.siding, { at: [a + half / 2, h + 5.3, -24], tint: 0x5b554a });
       roofOver(b, a + half / 2 - 1.3, a + half / 2 + 1.3, -41.5, -6.5, h + 5.75, 0.5, finish.sheet, { along: 'z', hip: 0 });
@@ -149,6 +176,9 @@ export function works(c: Context) {
   }
   chimney(b, -151, -14.5, 4.0, 31);
   chimney(b, -94, -53.5, 3.8, 34, true);
+  const coal = new Smoke(58, { life: 24, size: 1.3, grow: 7.6, rise: 1.92, dark: .79, thick: .29 },
+    c.noise, c.air.uAmb, c.air.uKeyCol, c.lamps);
+  all.add(coal.stream([-94, 34.1, -53.5, .76]));
   solid(-153.5, -148.5, -17, -12, 30);
 
   // 5. The wall towards the road, and the ends of the yard
@@ -167,7 +197,6 @@ export function works(c: Context) {
   fence(100, -92, 100, -28);
   fence(100, -18, 100, 31.5);
   all.add(b.finish(), w.instances(win));
-  void c;
   return all;
 }
 function tri(x0: number, x1: number, y: number, peak: number, holes: Opening[]) {

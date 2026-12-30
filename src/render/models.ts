@@ -2,6 +2,7 @@
 // one model: the finest copy only for what is within reach of the hand.
 import * as T from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
 import { casts } from './lamps.ts';
 import { matrix, type Put } from './kit.ts';
 import { finish, material, picture, scanned, type Finish } from './materials.ts';
@@ -26,6 +27,7 @@ const names: Record<string, [Finish, Finish]> = {
   canvas: [finish.cloth, finish.clothIn],
   cloth: [finish.cloth, finish.clothIn],
   glass: [finish.glass, finish.glass],
+  Lantern_01_glass: [finish.globe, finish.globe],
   boards: [finish.boards, finish.boardsIn],
   sheet: [finish.sheet, finish.sheetIn],
   lamp: [finish.lamp, finish.lamp],
@@ -39,6 +41,46 @@ const names: Record<string, [Finish, Finish]> = {
 // Paint of the Ottoman field artillery, and the grey-green of the machine guns
 const coats: Record<string, number> = { gun: 0x6b7158, gunb: 0x6a6650, wagon: 0x6e7259, wheel: 0x747056, maxim: 0x6c726a };
 const leaves = ['grass_medium_01', 'grass_medium_02', 'nettle_plant', 'weed_plant_02'];
+
+// Hundreds of distant repetitions can cost more than the foreground. Append a
+// silhouette level to those models, sharing all the original vertex data. Keep
+// the authored models (including the shadow casters) intact.
+const distant = new Map<string, number>();
+function silhouette(name: string, model: Part[][]) {
+  const grass = /^(turf_|straw_|nettle_|dock_)/.test(name);
+  const metres = grass ? 10 : name === 'rifle' ? 13 : name === 'column' ? 23 :
+    /^(chest|crate|tray|chestopen)$/.test(name) ? 26 : /^(shell|coal\d)$/.test(name) ? 16 : 0;
+  if (!metres || !MeshoptSimplifier.supported) return;
+  const last = model.at(-1)!;
+  const parts: Part[] = [];
+  for (const [g, k] of last) {
+    const p = g.getAttribute('position'), index = g.index;
+    if (!index || index.count < 90) {
+      parts.push([g, k]);
+      continue;
+    }
+    const xyz = new Float32Array(p.count * 3);
+    for (let i = 0; i < p.count; i++) {
+      xyz[3*i] = p.getX(i);
+      xyz[3*i+1] = p.getY(i);
+      xyz[3*i+2] = p.getZ(i);
+    }
+    const target = 3 * Math.max(12, Math.round(index.count / (grass ? 24 : 18)));
+    const [indices] = MeshoptSimplifier.simplify(new Uint32Array(index.array), xyz, 3, target,
+      grass ? 0.045 : 0.017, ['Prune', 'Permissive']);
+    if (!indices.length || indices.length === index.count) {
+      parts.push([g, k]);
+      continue;
+    }
+    const coarse = new T.BufferGeometry();
+    for (const [a, attr] of Object.entries(g.attributes)) coarse.setAttribute(a, attr);
+    coarse.setIndex(new T.BufferAttribute(p.count < 65536 ? new Uint16Array(indices) : indices, 1));
+    coarse.boundingSphere = g.boundingSphere!.clone();
+    parts.push([coarse, k]);
+  }
+  model.push(parts);
+  distant.set(name, metres);
+}
 export async function loadModels(said: (part: number) => void) {
   const base = import.meta.env.BASE_URL + 'models/',
     files = ['arms', 'cloth', 'props', 'plants', 'vehicles', 'stores'],
@@ -83,6 +125,8 @@ export async function loadModels(said: (part: number) => void) {
   );
   // lumps of coal have the shape of the stones
   for (let i = 0; i < 5; ++i) shelf.set(`coal${i}`, shelf.get(`stone${i}`)!.map((l) => l.map(([g]): Part => [g, 'coal'])));
+  await MeshoptSimplifier.ready;
+  for (const [name, model] of shelf) silhouette(name, model);
   for (const n of leaves) for (const [k, m] of pictures) if (k.startsWith(n)) m.map = cut.get(n)!;
 }
 function skin(name: string, inside: boolean): T.Material {
@@ -162,17 +206,17 @@ export class Crowd {
         });
       this.levels.push({ meshes, at, tint });
     }
-    // The coarsest copy, everywhere at once, throws the shadows and stands in the mirrors. It is cut in blocks so that
-    // the views of a lamp draw only what is near
+    // Keep fine enough outlines for hard shadows, but use the last
+    // silhouette in the filtered reflections. Both share instance data.
     if (o.cast !== false) {
       const blocks = new Map<string, number[]>();
       for (let i = 0; i < n; ++i) {
         const k = `${Math.floor(this.spots[i * 4] / 16)},${Math.floor(this.spots[i * 4 + 2] / 16)}`;
         (blocks.get(k) ?? blocks.set(k, []).get(k)!).push(i);
       }
-      const last = model[model.length - 1];
+      const last = model[model.length - (distant.has(name) ? 2 : 1)];
       for (const list of blocks.values())
-        for (const [g, k] of last) {
+        for (const [part, [g, k]] of last.entries()) {
           const mat = skin(k, !!o.inside);
           if (mat.transparent) continue;
           const q = new T.InstancedMesh(g, mat, list.length);
@@ -184,27 +228,44 @@ export class Crowd {
           q.matrixAutoUpdate = false;
           q.layers.set(casts);
           q.layers.enable(measured);
-          if (o.reflect) q.layers.enable(1);
+          if (o.reflect) {
+            const proxy = model.at(-1)![part][0];
+            if (proxy === g) q.layers.enable(1);
+            else {
+              const mirror = new T.InstancedMesh(proxy, mat, 1);
+              mirror.instanceMatrix = q.instanceMatrix;
+              mirror.instanceColor = q.instanceColor;
+              mirror.count = q.count;
+              mirror.boundingSphere = q.boundingSphere;
+              mirror.receiveShadow = true;
+              mirror.matrixAutoUpdate = false;
+              mirror.layers.set(1);
+              this.group.add(mirror);
+            }
+          }
           this.group.add(q);
         }
     }
     const r = whole.radius;
-    this.far = o.far ?? [0.8 + r * 2.2, 2.2 + r * 6.6];
+    this.far = o.far?.slice() ?? [0.8 + r * 2.2, 2.2 + r * 6.6];
+    if (distant.has(name)) this.far[model.length - 2] = distant.get(name)!;
     this.end = o.end ?? 1e9;
     crowds.push(this);
   }
-  sort(eye: T.Vector3) {
+  sort(eye: T.Vector3, zoom: number, focus: number, blur: number) {
+    for (let group: T.Object3D | null = this.group; group; group = group.parent) {
+      if (!group.visible) return;
+    }
     const { far, end } = this,
       { tints } = this.o,
       top = this.levels.length - 1,
       count = this.levels.map(() => 0);
-    if (!this.group.visible) return;
     for (let i = 0; i < this.n; ++i) {
       const x = this.spots[i * 4],
         y = this.spots[i * 4 + 1],
         z = this.spots[i * 4 + 2],
         r = this.spots[i * 4 + 3],
-        d = Math.max(0, Math.hypot(x - eye.x, y - eye.y, z - eye.z) - r);
+        d = Math.max(0, Math.sqrt((x - eye.x) ** 2 + (y - eye.y) ** 2 + (z - eye.z) ** 2) - r);
       if (d > end) continue;
       let seen = true;
       for (const p of frustum.planes) if (p.normal.x * x + p.normal.y * y + p.normal.z * z + p.constant < -r) {
@@ -213,7 +274,16 @@ export class Crowd {
       }
       if (!seen) continue;
       let l = 0;
-      while (l < top && d > (far[l] ?? 1e9)) ++l;
+      while (l < top && d > (far[l] ?? 1e9) * zoom) ++l;
+      // Only simplify if the ENTIRE object, including its nearest point
+      // to the focal plane, is already defocused by the lens. Keep the
+      // fine outline of the in-focus rack and all deep-focus views.
+      if (blur && l < 2 && top >= 2 && this.group.name === 'rifle') {
+        const e = pv.elements, depth = e[3] * x + e[7] * y + e[11] * z + e[15];
+        const nearest = Math.max(depth - r, Math.min(depth + r, focus));
+        const coc = blur * Math.abs(1 - focus / Math.max(nearest, .01));
+        if (coc > 1.55) l = Math.max(l, coc > 4.5 ? 2 : 1);
+      }
       const q = this.levels[l],
         a = q.at.array as Float32Array,
         c = count[l]++;
@@ -235,15 +305,20 @@ export class Crowd {
   }
 }
 const seenFrom = new T.Matrix4();
-export function sortCrowds(camera: T.PerspectiveCamera, force = false) {
+let lastFocus = 0, lastBlur = 0, lastDetail = 0;
+export function sortCrowds(camera: T.PerspectiveCamera, focus: number, blur: number, detail: number) {
   pv.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
   // the picture shakes by part of a pixel; that alone is no reason to sort again
-  let same = !force;
+  let same = lastFocus === focus && lastBlur === blur && lastDetail === detail;
   for (let i = 0; i < 16 && same; ++i) same = Math.abs(pv.elements[i] - seenFrom.elements[i]) < 0.004;
   if (same) return;
+  lastFocus = focus;
+  lastBlur = blur;
+  lastDetail = detail;
   seenFrom.copy(pv);
   frustum.setFromProjectionMatrix(pv);
-  for (const c of crowds) c.sort(camera.position);
+  const zoom = detail * T.MathUtils.clamp(camera.projectionMatrix.elements[0] / 2, 1, 3);
+  for (const c of crowds) c.sort(camera.position, zoom, focus, blur);
 }
 // How far a model reaches: half its width, its height, half its depth
 export function extent(name: string) {

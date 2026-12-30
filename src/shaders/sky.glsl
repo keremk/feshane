@@ -2,17 +2,23 @@ uniform sampler2D uNoise;
 uniform vec3 uSunDir,uMoonDir,uMoonCol;
 uniform float uSunAlt,uMoonAlt,uMoonLit,uCloud,uHaze;
 uniform vec2 uDrift;
-// Clouds as a sheet about a kilometre up. x: cover, y: thickness
+// Two wind-sheared layers. The higher, finer one breaks up the edges of
+// banks of low cloud. x is cover, y is optical thickness.
 vec2 clouds(vec3 d){
-  float y=max(d.y,0.)+.10;
-  vec2 p=d.xz/y;
-  float fade=smoothstep(-.02,.14,d.y);
-  vec2 e=vec2(texture2D(uNoise,p*.07-uDrift).g,texture2D(uNoise,p*.07+.5+uDrift).r)-.4;
-  float a=texture2D(uNoise,p*.075+uDrift+e*.05).r,b=texture2D(uNoise,p*.21+uDrift*1.7+.3+e*.06).g,c=texture2D(uNoise,p*.62+uDrift*2.6).r,f=texture2D(uNoise,p*1.7+uDrift*3.4).g;
-  float n=a*.50+b*.27+c*.15+f*.08;
-  float t=mix(.74,.14,uCloud);
-  float m=smoothstep(t,t+.26,n);
-  return vec2(mix(uCloud*uCloud*.9,m,fade),mix(.5,smoothstep(t,t+.62,n),fade));
+  float fade=smoothstep(-.01,.12,d.y);
+  vec2 p=d.xz/(max(d.y,0.)+.084);
+  vec2 warp=texture2D(uNoise,p*.043+uDrift).rg-.5;
+  vec2 q=p*.108+uDrift+warp*.072;
+  vec3 bank=texture2D(uNoise,q).rgb;
+  vec3 roll=texture2D(uNoise,q*2.74+.37+bank.rg*.035).rgb;
+  vec3 detail=texture2D(uNoise,q*8.15+uDrift*.94+roll.rg*.095).rgb;
+  vec2 high=p*vec2(.13,.41)+uDrift*1.32+warp*.1;
+  float wisp=texture2D(uNoise,high).r;
+  float n=bank.r*.43+roll.g*.22+bank.b*.13+detail.r*.12+detail.b*.05+wisp*.05;
+  float t=mix(.682,.235,uCloud);
+  float m=smoothstep(t-.032,t+.157,n);
+  float depth=smoothstep(t-.035,t+.39,n+roll.b*.052);
+  return vec2(mix(uCloud*uCloud*.9,m,fade),mix(.5,depth,fade));
 }
 vec3 skyLight(vec3 d,bool withClouds){
   float up=clamp(d.y,0.,1.),hz=pow(1.-up,5.);
@@ -30,13 +36,15 @@ vec3 skyLight(vec3 d,bool withClouds){
   c+=day*vec3(1.,.8,.55)*(pow(sd,350.)*4.+pow(sd,9.)*.16);
   float md=max(dot(d,uMoonDir),0.);
   float seen=smoothstep(-3.,2.,uMoonAlt);
-  vec3 halo=uMoonCol*seen*uMoonLit*(pow(md,900.)*.35+pow(md,60.)*.030+pow(md,8.)*.006);
+  vec3 halo=uMoonCol*seen*uMoonLit*(pow(md,2250.)*.29+pow(md,125.)*.039+pow(md,10.)*.006);
   if(withClouds){
     vec2 k=clouds(d);
-    vec3 lit=night*1.25+moon*vec3(.024,.031,.042)+day*vec3(.62,.66,.72)*(1.1-.55*k.y)+dusk*(warm*side*.55*(1.-.5*k.y)+vec3(.05,.07,.13)*.7);
-    lit*=mix(1.12,.42,k.y);
-    // silver lining: thin cloud in front of the moon
-    lit+=uMoonCol*seen*uMoonLit*(pow(md,220.)*.55+pow(md,30.)*.085+pow(md,6.)*.013)*(1.15-k.y);
+    vec3 lit=night*1.18+moon*vec3(.032,.042,.054)+day*vec3(.62,.66,.72)*(1.3-.42*k.y)+dusk*(warm*side*.55*(1.-.5*k.y)+vec3(.05,.07,.13)*.7);
+    lit*=mix(1.26,.31,k.y);
+    // Thin edges scatter more light toward the eye than dense cloud cores.
+    float silver=pow(1.-k.y,2.);
+    lit+=uMoonCol*seen*uMoonLit*(pow(md,510.)*.55+pow(md,30.)*.13+pow(md,5.)*.025)*(.08+silver*1.43);
+    lit+=day*vec3(1.,.89,.76)*(.5*pow(sd,8.)+4.*pow(sd,152.))*silver;
     c=mix(c+halo,lit,k.x*.96);
   } else c+=halo;
   vec3 mist=night*1.15+moon*vec3(.012,.016,.022)+day*vec3(.50,.55,.60)+dusk*(warm*side*.5+vec3(.05,.08,.15)*.6);

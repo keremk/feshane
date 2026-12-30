@@ -13,16 +13,24 @@ const keep: Plugin = {
       const parts: Buffer[] = [];
       req.on('data', (d: Buffer) => parts.push(d));
       req.on('end', async () => {
-        await mkdir(to, { recursive: true });
-        await writeFile(`${to}/${name}`, Buffer.concat(parts));
-        res.end('kept');
+        try {
+          await mkdir(to, { recursive: true });
+          await writeFile(`${to}/${name}`, Buffer.concat(parts));
+          res.end('kept');
+        } catch (error) {
+          // A full disk should stop at the failed frame and return control
+          // to the camera. Keep the development server and prior frames alive.
+          res.statusCode = error && typeof error === 'object' && 'code' in error && error.code === 'ENOSPC' ? 507 : 500;
+          res.end('Could not write ' + name);
+        }
       });
     });
   },
 };
 export default defineConfig({
   plugins: [keep],
-  // the light is written by the page itself; that is no reason to load it again
-  server: { port: 5192, strictPort: true, host: '127.0.0.1', watch: { ignored: ['**/renders/**', '**/tools/**'] } },
+  // Ignore files the preview itself writes. Keep watching the camera
+  // utilities so a fresh tab always imports the current capture code.
+  server: { port: 5192, strictPort: true, host: '127.0.0.1', watch: { ignored: ['**/renders/**', '**/public/light.bin'] } },
   build: { target: 'es2023', chunkSizeWarningLimit: 2000 },
 });

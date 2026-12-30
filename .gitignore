@@ -1,5 +1,14 @@
 node_modules
 dist
 .DS_Store
-renders
 __pycache__
+.playwright-mcp/
+.env
+.env.*
+!.env.example
+
+# Local camera exports, including stills downloaded to the project root.
+renders/
+/feshane-*.png
+/feshane-*.jpg
+/feshane-*.mp4

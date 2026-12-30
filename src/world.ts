@@ -20,7 +20,11 @@ export interface Context {
   gl: T.WebGLRenderer;
   // Things that move: called each frame with the time and the step in seconds
   ticks: ((time: number, dt: number) => void)[];
+  // Use the current camera after a cut. With no camera, restore the full
+  // set for lighting passes that have to see beyond the frame.
+  views: ((eye?: T.Camera) => void)[];
   boats: T.Vector4[];
+  trail: T.Vector2[];
   // Noise texture and light of the air, for smoke
   noise: T.Texture;
   air: Record<string, T.IUniform>;
@@ -28,6 +32,7 @@ export interface Context {
   still: T.SpotLight[];
   // Where the loud engine is
   loud: T.Vector3;
+  launch: T.Matrix4;
   // The way her bow points
   bow: number;
   spots: { pos: T.Vector4; dir: T.Vector4; col: T.Vector4 }[];
@@ -44,7 +49,7 @@ export const steps: [string, (c: Context) => void | Promise<void>][] = [
   ['Hanging the lanterns', (c) => void c.scene.add(lanterns())],
 ];
 function lanterns() {
-  const s = new Stock({ cast: false });
+  const s = new Stock({ cast: false, far: [4, 10] });
   for (const { at, turn } of hung) for (const n of ['lantern', 'lanternglass']) s.put(n, { at: [at[0], at[1] - 0.368, at[2]], turn: [0, turn, 0], scale: 1.25 });
   return s.crowds();
 }

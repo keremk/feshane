@@ -5,7 +5,7 @@ import { Build, random } from '../render/kit.ts';
 import { finish, material, patch, type Finish } from '../render/materials.ts';
 import { casts } from '../render/lamps.ts';
 import { measured } from '../render/probes.ts';
-import { quay, waterLevel } from '../site.ts';
+import { atDepot, landmarks, opposite, quay, waterLevel } from '../site.ts';
 import { solid } from '../render/walk.ts';
 import { paintSoil, rough, rut } from './soil.ts';
 
@@ -28,6 +28,11 @@ export function inland(x: number, z: number) {
   // At the factory the shore is the edge of the quay
   const a = T.MathUtils.smoothstep(x, -330, -230) * (1 - T.MathUtils.smoothstep(x, 110, 230));
   if (a > 0 && z < 160) d = T.MathUtils.lerp(d, quay.edge - z, a);
+  if (Math.abs(x - landmarks.karaagac[0]) < 164 && Math.abs(z - landmarks.karaagac[1]) < 164) {
+    const { along, depth } = atDepot(x, z);
+    const q = 1 - T.MathUtils.smoothstep(0, 27, Math.max(Math.abs(along) - 109, Math.abs(depth) - 24));
+    d += (6 - depth - d) * q;
+  }
   return d;
 }
 export function landAt(x: number, z: number) {
@@ -35,10 +40,19 @@ export function landAt(x: number, z: number) {
   let h = inside(near, x, z) ? read(near, x, z) : read(far, x, z);
   h = Math.max(h, 0.4);
   // flat ground of the factory
-  const flat = Math.max(0, 1 - Math.max(Math.max(-250 - x, x - 160, 0) / 90, Math.max(-98 - z, 0) / 45));
+  const flat = Math.max(0, 1 - Math.max(Math.max(-250 - x, x - 160, 0) / 90, Math.max(-98 - z, z - 58, 0) / 45));
   h = T.MathUtils.lerp(h, 0, Math.min(1, flat * 1.6));
-  const rise = d < 0 ? Math.max(-3.5, waterLevel - 0.4 + d * 0.12) : Math.min(h, waterLevel + 0.35 + d * 0.16);
-  return d < 0 ? rise : rise;
+  if (d < 0) return Math.max(-3.5, waterLevel - .4 + d * .12);
+  // Restore small variations on the banks between elevation samples.
+  const relief = (1 - smoothstep(.1, .9, flat)) * smoothstep(0, 42, d) *
+    (1.76 * Math.sin(x * .042 + z * .017) * Math.sin(z * .039) + .61 * Math.sin(z * .132 + x * .088));
+  let land = Math.min(h + relief, waterLevel + .35 + d * .16);
+  if (Math.abs(x - landmarks.karaagac[0]) < 164 && Math.abs(z - landmarks.karaagac[1]) < 164) {
+    const { along, depth } = atDepot(x, z);
+    const q = smoothstep(0, 18, Math.max(Math.abs(along) - 110, Math.abs(depth) - 15));
+    land = Math.min(land, T.MathUtils.lerp(opposite.level - .16, 8, q));
+  }
+  return land;
 }
 function sheet(x0: number, x1: number, z0: number, z1: number, s: number, hole?: [number, number, number, number], drop = 0) {
   const nx = Math.round((x1 - x0) / s),
@@ -50,7 +64,21 @@ function sheet(x0: number, x1: number, z0: number, z1: number, s: number, hole?:
     for (let i = 0; i <= nx; ++i, ++k) {
       const x = x0 + i * s,
         z = z0 + j * s;
-      pos.set([x, landAt(x, z) - drop, z], k * 3);
+      let level = landAt(x, z);
+      // The 10, 25 and 50 m grids agree only at multiples of 50. Match
+      // their boundary heights there, closing slivers of sky at the coast.
+      if (s < 50) {
+        const rimX = i === 0 || i === nx || (s === 25 && hole && (x === hole[0] || x === hole[1]) && z >= hole[2] && z <= hole[3]);
+        const rimZ = j === 0 || j === nz || (s === 25 && hole && (z === hole[2] || z === hole[3]) && x >= hole[0] && x <= hole[1]);
+        if (rimX) {
+          const a = Math.floor(z / 50) * 50;
+          level = T.MathUtils.lerp(landAt(x, a), landAt(x, a + 50), (z - a) / 50);
+        } else if (rimZ) {
+          const a = Math.floor(x / 50) * 50;
+          level = T.MathUtils.lerp(landAt(a, z), landAt(a + 50, z), (x - a) / 50);
+        }
+      }
+      pos.set([x, level - drop, z], k * 3);
       uv.set([x, z], k * 2);
       if (i < nx && j < nz) {
         const cx = x + s / 2,
@@ -74,18 +102,33 @@ function sheet(x0: number, x1: number, z0: number, z1: number, s: number, hole?:
   return g;
 }
 // A bed of stones or slabs that sinks and rises a little; its rims dive under the earth beside it
-function bed(x0: number, x1: number, z0: number, z1: number, s: number, h: (x: number, z: number) => number, f: Finish) {
+function bed(x0: number, x1: number, z0: number, z1: number, s: number, h: (x: number, z: number) => number, f: Finish): T.Object3D {
+  // The apron is almost 300 m long. Bound each strip separately so looking
+  // through the gate doesn't also draw the entire quay behind the camera.
+  if (x1 - x0 > 24) {
+    const strips = new T.Group();
+    for (let x = x0; x < x1; x += 20) strips.add(bed(x, Math.min(x1, x + 20), z0, z1, s, h, f));
+    return strips;
+  }
   const nx = Math.round((x1 - x0) / s),
     nz = Math.round((z1 - z0) / s),
     g = new T.PlaneGeometry(x1 - x0, z1 - z0, nx, nz).rotateX(-Math.PI / 2).translate((x0 + x1) / 2, 0, (z0 + z1) / 2),
     p = g.attributes.position as T.BufferAttribute;
   for (let i = 0; i < p.count; ++i) p.setY(i, h(p.getX(i), p.getZ(i)));
-  g.computeVertexNormals();
+  // Derivatives across the strip boundaries keep wet reflections continuous.
+  const normal = g.attributes.normal as T.BufferAttribute, v = new T.Vector3();
+  for (let i = 0; i < p.count; ++i) {
+    const x = p.getX(i), z = p.getZ(i);
+    v.set(h(x - s, z) - h(x + s, z), 2 * s, h(x, z - s) - h(x, z + s)).normalize();
+    normal.setXYZ(i, v.x, v.y, v.z);
+  }
   g.setAttribute('color', new T.BufferAttribute(new Float32Array(p.count * 3).fill(1), 3));
   const m = new T.Mesh(g, material(f));
   m.receiveShadow = true;
   m.renderOrder = 4;
-  for (const l of [1, casts, measured]) m.layers.enable(l);
+  // The paving receives reflections. The coping stones hide it from
+  // the water mirror and the puddles should not reflect their own bed.
+  for (const l of [casts, measured]) m.layers.enable(l);
   return m;
 }
 const { smoothstep } = T.MathUtils;
@@ -98,15 +141,16 @@ export function ground(): T.Object3D {
     const mesh = new T.Mesh(g, m);
     mesh.receiveShadow = shadow;
     mesh.renderOrder = 5;
-    for (const l of [1, measured]) mesh.layers.enable(l);
+    if (m === earth) mesh.layers.enable(1);
+    mesh.layers.enable(measured);
     all.add(mesh);
     return mesh;
   };
   // the yard itself is made by hand
   const yard: [number, number, number, number] = [-240, 100, -100, 60];
-  add(sheet(-500, 700, -350, 750, 10, yard), earth);
-  add(sheet(-1300, 1700, -800, 1400, 25, [-500, 700, -350, 750]), earth, false);
-  add(sheet(-5000, 4000, -2400, 4200, 100, [-1300, 1700, -800, 1400]), earth, false);
+  add(sheet(-500, 900, -350, 750, 10, yard), earth);
+  add(sheet(-1300, 1700, -800, 1400, 25, [-500, 900, -350, 750]), earth, false);
+  add(sheet(-5000, 4000, -2400, 4200, 50, [-1300, 1700, -800, 1400]), earth, false);
   // Low unevenness of the yard; the paved strip and the building stay level
   const wave = (x: number, z: number) => Math.sin(x * 0.31 + Math.sin(z * 0.23) * 2) * Math.sin(z * 0.41 + x * 0.09) * 0.05 + Math.sin(x * 1.1 + z * 0.7) * 0.018;
   const height = (x: number, z: number) => {

@@ -3,11 +3,12 @@
 // found the arms in such a depot rusting, "piled in heaps". At the far end stand the looms of the factory.
 import * as T from 'three';
 import { Build, matrix, random, type V3 } from '../render/kit.ts';
-import { finish, shared } from '../render/materials.ts';
+import { finish } from '../render/materials.ts';
 import { Stock } from '../render/models.ts';
+import { fibres } from '../render/dust.ts';
 import { solid, solidTurned } from '../render/walk.ts';
 import type { Context } from '../world.ts';
-import { hang } from './parts.ts';
+import { hang, painted } from './parts.ts';
 import { bayX, bayZ, columnsX, columnsZ } from './hall.ts';
 import { board } from './yard.ts';
 
@@ -232,6 +233,50 @@ export function depot(c: Context) {
   near.put('barrow', { at: [2.0, 0, -18.4], turn: [0, 2.7, 0] }).put('spade', matrix({ at: [2.35, 0, -10.95], turn: [0, 0.3, 0] }).multiply(matrix({ turn: [-0.2, 0, 0] })));
   solid(1.6, 2.5, -19.2, -17.6, 0.6);
 
+  // The tally has reached the second rack. Two packing cases make a low
+  // work surface here, with a portable light just above the rifle stocks.
+  near.put('chest', { at: [7.03, 0, -10.52], turn: [0, -.19, 0] }, 0xa59575);
+  near.put('chest', { at: [6.98, .464, -10.49], turn: [0, -.11, 0] }, 0x7d735f);
+  solidTurned(7, -10.5, 1.3, .56, -.15, 1.36);
+  hang(b, c.lamps, [6.747, 1.271, -10.48], 1.75, { reach: 6.7, flicker: .08, turn: .57 }, true);
+  // The covers fit between the iron straps on the lid.
+  const book = new Build('Tally book'), tally = new T.Group();
+  book.box(.191, .009, .275, finish.leatherIn, { at: [0, .0045, 0], tint: 0x523d2b }, .003);
+  book.box(.178, .008, .26, finish.plain, { at: [.002, .013, 0], tint: 0xbbab80 }, .001);
+  const sheet = painted(.178, .26, (ctx, W, H) => {
+    const r = random(28);
+    ctx.fillStyle = '#d5c7a6';
+    ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = '#4d302ac4';
+    for (const x of [.093, .424, .653, .86]) ctx.fillRect(W * x, 0, 1.4, H);
+    for (let j = 0; j < 20; ++j) {
+      ctx.fillStyle = '#39404b80';
+      const y = H * (.084 + j * .045);
+      ctx.fillRect(0, y, W, 1.1);
+      if (j > 13) continue;
+      ctx.strokeStyle = '#352622c9';
+      ctx.lineWidth = 2;
+      for (const x of [.12, .463, .704]) {
+        const n = Math.floor(r() * 5 + 1);
+        for (let i = 0; i < n; ++i) {
+          ctx.beginPath();
+          ctx.moveTo(W * x + i * 7, y - 4);
+          ctx.lineTo(W * x + i * 7 + r() * 5, y - 16 + r() * 3);
+          ctx.stroke();
+        }
+      }
+    }
+  }, { px: 512, room: 1 });
+  sheet.position.set(.002, .0174, 0);
+  sheet.rotation.x = -PI / 2;
+  sheet.layers.set(0);
+  book.bar([-.065, .021, .016], [.052, .021, .084], .004, finish.timberIn, { tint: 0x8e5525 }, 6);
+  book.bar([.052, .021, .084], [.066, .021, .092], .004, finish.plain, { tint: 0xc8aa72 }, 6, .0008);
+  tally.add(book.finish({ reflect: false }), sheet);
+  tally.position.set(7.16, .903, -10.46);
+  tally.rotation.y = -.175;
+  all.add(tally);
+
   // --- What lies on the floor
   const free = (x: number, z: number) => Math.abs(x) < 2.2 || (Math.abs(z + 31.5) < 2 && Math.abs(x) < 50) || Math.abs(Math.abs(x) - 7.86) < 1 || Math.abs(Math.abs(x) - 13.1) < 1;
   for (let i = 0; i < 330; ++i) {
@@ -259,13 +304,13 @@ export function depot(c: Context) {
 
   // --- Lanterns on the beams
   const lit: [number, number, number, number][] = [
-    [0, 3.5, -3.4, 5.5], [0.3, 3.5, -13.4, 8], [0, 3.5, -26.4, 6], [-0.2, 3.5, -39.4, 6], [0, 3.5, -54.6, 5],
+    [0, 3.5, -3.4, 4.1], [0.3, 3.34, -13.4, 7.3], [0, 3.67, -26.4, 3.1], [-0.2, 3.5, -39.4, 6], [0, 3.5, -54.6, 4.5],
     [mid(1), 3.4, row(2) - 2.6, 6], [-mid(1) + 2.6, 3.4, row(1) - 2.6, 7], [-mid(3), 3.4, row(3) - 2.6, 5], [mid(3) + 2.6, 3.4, row(1) - 2.6, 5], [mid(6), 3.4, row(4), 6],
     [mid(9), 3.4, row(2) - 2.6, 5], [-mid(7), 3.4, row(2) - 2.6, 6], [-mid(10), 3.4, row(5) - 2.6, 5], [mid(4), 3.4, row(7) - 2.6, 5], [-mid(5), 3.4, row(8) - 2.6, 5],
   ];
   for (const [x, y, z, p] of lit) {
     b.bar([x, y, z], [x, 4.8, z], 0.006, finish.cord, {}, 5);
-    hang(b, c.lamps, [x, y, z], p, { reach: 9 + p * 1.6 }, true);
+    hang(b, c.lamps, [x, y, z], p, { reach: 8 + p * 1.4, color: z < -20 ? 0xffc48a : 0xffcc98 }, true);
   }
   // Shafts and belts that drove the looms, under the beams; some belts hang loose
   for (const x of [columnsX[14], columnsX[17], columnsX[20]]) {
@@ -293,14 +338,17 @@ export function depot(c: Context) {
   for (let l = 0; l < 3; ++l) sign(board(0.62, 0.3, [[['7·65 MAUSER', '7·92 MAUSER', 'MARTINI-PEABODY'][l], 0.42], [`BAY ${l + 1}`, 0.34]], '#c9bfa2'), mid(l) + 0.03, 1.36 + l * 0.02, row(0) - 0.1, 0, [0.04, -0.09, 0.02][l]);
   const NEAR = near.crowds({ shell: { inside: true, far: [2, 6] }, rifle: { inside: true, far: [2.2, 8] } }),
     DEEP = deep.crowds({ loom: { inside: true, far: [4, 14] } });
-  all.add(NEAR, DEEP, litter.crowds(), s2, b.finish({ reflect: false }));
+  all.add(NEAR, DEEP, litter.crowds(), fibres(c.lamps), s2, b.finish({ reflect: false }));
 
-  c.ticks.push(() => {
-    const e = shared.camera.value.elements,
-      far = e[14] > 9 || Math.abs(e[12]) > 60;
-    NEAR.visible = !far || (e[14] < 24 && Math.abs(e[12]) < 24);
-    DEEP.visible = e[14] < 12;
-    all.visible = e[14] < 60 && e[13] < 20;
+  c.views.push((eye) => {
+    if (!eye) {
+      NEAR.visible = DEEP.visible = all.visible = true;
+      return;
+    }
+    const { x, y, z } = eye.position;
+    NEAR.visible = (z <= 9 && Math.abs(x) <= 60) || (z < 24 && Math.abs(x) < 24);
+    DEEP.visible = z < 12;
+    all.visible = z < 60 && y < 20 && Math.abs(x) < 90;
   });
   return all;
 }

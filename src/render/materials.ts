@@ -2,9 +2,11 @@
 // the part, dirt, dust and rain in world space, and lamps that throw shadows.
 import * as T from 'three';
 import noise from '../shaders/noise.glsl?raw';
+import wick from '../shaders/wick.glsl?raw';
 import { layers, paving, surfaces } from './surfaces.ts';
 import { lampSight, most, near, type Lamps } from './lamps.ts';
 import { probeLight, type Probes } from './probes.ts';
+import { north, northLight } from './northlight.ts';
 
 export interface Finish {
   surface: string;
@@ -24,6 +26,8 @@ export interface Finish {
   dust?: number;
   both?: boolean;
   glass?: boolean;
+  lime?: boolean;
+  canopy?: boolean;
   glow?: number;
   power?: number;
   // Each part starts elsewhere in the texture
@@ -36,9 +40,12 @@ export interface Finish {
 const F = (surface: string, o: Partial<Finish> = {}): Finish => ({ surface, dust: o.wet === 0 ? 0.8 : 0, ...o });
 export const finish = {
   rubble: F('rubble', { grime: 1.2, streaks: 0.6 }),
+  // Mortar and brick show through the old finish, especially at ground level.
+  washedStone: F('rubble', { lime: true, grime: 0.82, streaks: 0.53, wet: 0.8 }),
+  washedBrick: F('brick', { lime: true, grime: 0.8, streaks: 0.6, wet: 0.8 }),
   brick: F('brick', { grime: 0.8, streaks: 0.6 }),
   limewash: F('limewash', { grime: 0.9, streaks: 0.5 }),
-  marble: F('marble', { streaks: 0.5, grime: 0.7, free: true }),
+  marble: F('marble', { streaks: 0.34, grime: 0.66, free: true }),
   stone: F('stone', { streaks: 0.5, grime: 0.6, free: true }),
   ashlar: F('ashlar', { grime: 0 }),
   slabs: F('earth', { ground: 4, filled: 0.34 }),
@@ -51,6 +58,7 @@ export const finish = {
   timberIn: F('timber', { wet: 0, free: true }),
   siding: F('siding', { grime: 0.8, streaks: 0.7 }),
   tiles: F('tiles'),
+  clay: F('clay', { wet: .95, bump: .7, free: true }),
   sheet: F('sheet'),
   sheetIn: F('sheet', { wet: 0, both: true, rough: 1.2 }),
   iron: F('iron', { free: true }),
@@ -82,7 +90,9 @@ export const finish = {
   walnutIn: F('walnut', { wet: 0, free: true, dust: 0.45 }),
   gunSteel: F('steel', { wet: 0, free: true, dust: 0.4 }),
   lamp: F('plain', { glow: 0xffb469, power: 9 }),
-  ember: F('plain', { glow: 0xff5a1c, power: 5 }),
+  wick: F('plain', { glow: 0xffab47 }),
+  globe: F('plain', { glass: true, dust: 0 }),
+  ember: F('earth', { color: 0x3c3430, wet: 0, glow: 0xff5311 }),
   window: F('plain', { glow: 0xffa550, power: 0.9 }),
 } satisfies Record<string, Finish>;
 
@@ -148,7 +158,7 @@ export function dropScans() {
 
 export function openWorkshop(renderer: T.WebGLRenderer, lamps: Lamps, probes: Probes) {
   gl = renderer;
-  lampLight = { ...lamps.light, ...probes.uniforms };
+  lampLight = { ...lamps.light, ...probes.uniforms, ...north };
   const to = new T.WebGLRenderTarget(256, 256, { depthBuffer: false, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter, wrapS: T.RepeatWrapping, wrapT: T.RepeatWrapping }),
     m = new T.ShaderMaterial({ vertexShader, fragmentShader: `varying vec2 vUv;${noise}\nvoid main(){gl_FragColor=vec4(vn(vUv*16.,vec2(16)));}`, depthTest: false, depthWrite: false });
   quad.material = m;
@@ -294,10 +304,53 @@ Soil ground(vec3 P,vec3 V,float dist){
   return o;
 }`;
 
+// The same coat crosses the joints between meshes. Windblown rain erodes it
+// in large islands, with fine chips where moisture lifts it from the masonry.
+const limeCoat = `
+  vec2 limeUv=U/(uSort.w*5.55);
+  vec4 plaster=texture2D(tLime,limeUv),normalLime=texture2D(tLimeN,limeUv);
+  vec2 wall=vec2(vWP.x+vWP.z,vWP.y);
+  vec3 chips=texture2D(uBlot,wall*.21).rgb;
+  float scuff=texture2D(uBlot,wall*vec2(.045,.037)+.63).r*.37+chips.r*.29+
+    texture2D(uBlot,wall*.82).g*.18+chips.b*.16;
+  float low=exp(-max(0.,vWP.y)*1.15);
+  float scar=scuff-.17*low+(plaster.a-.64)*.23+(nra.a-.93)*.13;
+  float coat=smoothstep(.27,.34,scar);
+  vec3 chalk=vec3(.71,.66,.55)*clamp(dot(plaster.rgb,vec3(.43,.88,.19))+.35,.61,1.08);
+  // A thin surviving veil of whitewash over the exposed courses
+  tex.rgb=mix(mix(tex.rgb,chalk,.23),chalk,coat*.86);
+  nra=mix(nra,normalLime,coat*.84);
+  nra.xy=mix(nra.xy,vec2(.5),.44*coat);
+  nra.a*=.86+.14*smoothstep(.27,.31,scar);
+  // Rain streaks begin at the projecting stonework.
+  float ledge=abs(vWP.x)<10.1 && vWP.z>0.?6.:4.75;
+  float flow=n3(vWP*vec3(11.,.23,11.))*.45+n3(vWP*vec3(3.1,.14,3.1))*.55;
+  float drop=ledge-vWP.y;
+  float drip=exp(-max(drop,0.)*(2.5-flow*2.))*step(0.,drop);
+  tex.rgb*=1.-drip*(.11+.30*smoothstep(.36,.78,flow));`;
+
+const oldGlass = `
+  // Old rolled sheets diffuse the reflection in bands. Each pane bends
+  // the sky a little differently. Vertical condensation smears the surface.
+  float stain=n3(vWP*vec3(5.,.65,5.))*.6+n3(vWP*14.)*.4;
+  float bead=n3(vWP*vec3(56.,8.,56.)+stain);
+  float streak=smoothstep(.62,.85,bead)*uWet;
+  vec2 waviness=vec2(n3(vWP*3.1),n3(vWP*2.7+5.))-.5;
+  if(abs(vWN.y)>.2 && vWP.z<-.6 && vWP.y>4.9 && abs(vWP.x)<65.5){
+    vec3 pane=floor(vec3((vWP.x+65.5)/5.24,(vWP.y-5.12)/.815,(vWP.z+62.25)/.65));
+    stain+=.38*(h3(pane)-.5);
+    waviness+=vec2(h3(pane+12.),h3(pane-8.))-.5;
+  }
+  Nf=normalize(Ng+vec3(waviness.x,waviness.y,waviness.x)*(.07+.07*streak));
+  float grime=smoothstep(.31,.77,stain);
+  nra.b=.56+.98*grime+.55*streak;
+  diffuseColor.rgb*=mix(vec3(.4,.63,.63),vec3(2.4,2.,1.4),grime);
+  diffuseColor.a=clamp(.24+.44*grime+.15*streak+.48*pow(1.-abs(dot(Ng,toEye)),3.),.2,.92);`;
 type Patch = Partial<Finish> & { vertex?: string; pars?: string; colour?: string; key?: string; maps?: Maps; size?: number; metalMap?: boolean; deep?: number; cut?: number; leaf?: boolean };
 export function patch(m: T.MeshStandardMaterial, f: Patch = {}) {
   const wild = f.ground !== undefined,
-    own = !!f.maps && !wild;
+    own = !!f.maps && !wild,
+    lime = f.lime ? bake('limewash') : undefined;
   const lit = m as T.MeshStandardMaterial & { defines: Record<string, unknown> };
   lit.defines = { ...lit.defines, LAMPS: near };
   m.onBeforeCompile = (s) => {
@@ -312,6 +365,7 @@ export function patch(m: T.MeshStandardMaterial, f: Patch = {}) {
       uHallMax: shared.hallMax,
       ...(wild ? { tPool: shared.pool, uPoolMat: shared.poolMat, uPoolOn: shared.poolOn, tGA: shared.ground, tGB: shared.groundN, uSplat: shared.splat } : {}),
       ...(own ? { tB: { value: f.maps!.b } } : {}),
+      ...(lime ? { tLime: { value: lime.a }, tLimeN: { value: lime.b } } : {}),
       uKeep: { value: new T.Vector4(f.wet ?? 1, f.grime ?? 0, f.streaks ?? 0, f.bump ?? 1) },
       uSort: { value: new T.Vector4(f.metalMap ? 1 : 0, f.dust ?? 0, f.deep ?? 0, 1 / (f.size ?? 1)) },
     });
@@ -332,13 +386,15 @@ export function patch(m: T.MeshStandardMaterial, f: Patch = {}) {
         '#include <common>',
         `#include <common>
         varying vec3 vWP;varying vec3 vWN;uniform sampler2D uBlot;uniform float uTime,uWet,uRain;uniform vec2 uWind;uniform vec3 uHallMin,uHallMax;uniform vec4 uKeep,uSort;
-        uniform vec4 uL[LAMPS],uLC[LAMPS];
+        uniform vec4 uL[LAMPS],uLC[LAMPS];uniform float uLantern[LAMPS];
         float wetness=0.,pool=0.,dusty=0.;
         float h3(vec3 p){p=fract(p*vec3(.1031,.1030,.0973));p+=dot(p,p.yxz+33.33);return fract((p.x+p.y)*p.z);}
         float n3(vec3 p){return texture2D(uBlot,p.xz*.0625+p.y*vec2(.047,.033)).r;}
         ${lampSight}
         ${probeLight}
+        ${northLight}
         ${own ? 'uniform sampler2D tB;' : ''}
+        ${lime ? 'uniform sampler2D tLime,tLimeN;' : ''}
         ${wild ? `uniform sampler2D tPool;uniform mat4 uPoolMat;uniform float uPoolOn;${groundCode(f)}` : ''}
         ${f.pars ?? ''}`,
       )
@@ -358,6 +414,7 @@ export function patch(m: T.MeshStandardMaterial, f: Patch = {}) {
             for(int i=0;i<21;i++){hh=textureGrad(map,U+run*t,Ux,Uy).a;if(1.-t<=hh)break;prev=hh;t+=st;}
             float e0=1.-(t-st)-prev,e1=hh-(1.-t);t=max(t-st*clamp(e1/max(e0+e1,1e-4),0.,1.),0.);U+=run*t;}
           vec4 tex=textureGrad(map,U,Ux,Uy);nra=textureGrad(tB,U,Ux,Uy);
+          ${lime ? limeCoat : ''}
           ${f.cut ? `if(tex.a<mix(.42,.16,smoothstep(1.5,14.,eyeDist)))discard;` : ''}
           diffuseColor.rgb*=tex.rgb;vec2 sl=nra.xy*2.-1.;Nf=normalize((Tw*sl.x+Bw*sl.y)*uKeep.w+Ng*sqrt(max(1.-dot(sl,sl),.05)));`
               : `
@@ -410,7 +467,12 @@ export function patch(m: T.MeshStandardMaterial, f: Patch = {}) {
           wild
             ? `{ vec2 rp=vWP.xz*3.2;vec2 ri=floor(rp);vec2 rn=vec2(0.);
           if(uRain>.01&&pool>.01)for(int k=0;k<2;k++){vec2 c=ri+float(k)*.5;float r0=h3(vec3(c,float(k))),t=fract(uTime*1.3+r0*7.);vec2 d=fract(rp+float(k)*.5)-.5-(vec2(h3(vec3(c,3.)),h3(vec3(c,4.)))-.5)*.5;float l=length(d);rn+=d/max(l,.001)*sin((l-t*.55)*48.)*smoothstep(.09,.0,abs(l-t*.55))*(1.-t)*uRain;}
-          Nf=normalize(mix(Nf,normalize(vec3(rn.x*.35,1.,rn.y*.35)),pool*.97)); }`
+          if(pool>0.){
+            vec2 film=texture2D(uBlot,vWP.xz*1.33-uTime*uWind*.012).rg-.5;
+            vec2 drift=texture2D(uBlot,vWP.xz*vec2(.24,.62)-uTime*uWind*.025).rg-.5;
+            rn+=(film*.12+drift*.093)*min(1.,.34+length(uWind))*smoothstep(68.,8.,eyeDist);
+            Nf=normalize(mix(Nf,normalize(vec3(rn.x*.35,1.,rn.y*.35)),pool*.96));
+          } }`
             : ''
         }
         normal=normalize((viewMatrix*vec4(Nf,0.)).xyz);`,
@@ -418,22 +480,47 @@ export function patch(m: T.MeshStandardMaterial, f: Patch = {}) {
       .replace(
         '#include <lights_fragment_begin>',
         `#include <lights_fragment_begin>
+        float launchSun=launchShadow(vWP+Ng*.007);
+        reflectedLight.directDiffuse*=launchSun;
+        reflectedLight.directSpecular*=launchSun;
         { IncidentLight lamp;lamp.visible=true;float turn=fract(52.9829189*fract(dot(gl_FragCoord.xy+uLampFrame*5.588,vec2(.06711056,.00583715))));
           for(int i=0;i<LAMPS;i++){vec4 L=uL[i],K=uLC[i];if(K.w<=0.)break;
             vec3 l=L.xyz-vWP;float d2=dot(l,l),r2=K.w*K.w;if(d2>r2)continue;
             float fa=1.-d2*d2/(r2*r2);vec3 c=K.rgb*(fa*fa/(d2+.02));if(max(c.r,c.b)<.0004)continue;
             vec3 ld=l*inversesqrt(d2);float nl=dot(Nf,ld);if(nl<=${f.leaf ? '-.6' : '0.'})continue;
+            // The metal reservoir shields the surface immediately below
+            // the flame. Close to the glass the source has appreciable area.
+            if(d2<1.6&&uLantern[i]>.5){
+              float shade=smoothstep(.57,.84,abs(ld.y));
+              float nearLamp=1.-smoothstep(.027,1.6,d2);
+              c*=mix(1.,.51-.508*shade,nearLamp);
+            }
             // small hollows lie in the shade of their own rims
             c*=clamp(nl*2.2+hollow*2.-1.,0.,1.);
             if(L.w>=0.)c*=lampSeen(vWP+Ng*(.010+.0045*sqrt(d2))-L.xyz,L.w,turn);
             lamp.color=c;lamp.direction=(viewMatrix*vec4(ld,0.)).xyz;
             RE_Direct(lamp,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight);
-            ${f.leaf ? 'reflectedLight.directDiffuse+=c*max(-nl+.15,0.)*BRDF_Lambert(material.diffuseColor)*vec3(.55,.7,.2);' : ''}}}`,
+          ${f.leaf ? 'reflectedLight.directDiffuse+=c*max(-nl+.15,0.)*BRDF_Lambert(material.diffuseColor)*vec3(.55,.7,.2);' : ''}}
+          if(uNorthCol.b>0. && all(greaterThan(vWP,uHallMin)) && all(lessThan(vWP,uHallMax)) && dot(Nf,uNorthDir)>0.){
+            float radius=.032+.022*max(0.,5.8-vWP.y);
+            vec3 p=vWP+Ng*.026;
+            float sky=0.;
+            for(int i=0;i<4;i++){
+              float w=(float(i)+.5)*.25;
+              sky+=fromRoof(p,turn*6.283+float(i)*2.39996,radius*sqrt(w));
+            }
+            vec3 roof=p+uNorthDir*((5.8-p.y)/uNorthDir.y);
+            float pane=n3(roof*.65)*.82+n3(roof*3.1)*.18;
+            lamp.color=uNorthCol*(.25*sky)*(.27+.91*smoothstep(.22,.74,pane));
+            lamp.direction=mat3(viewMatrix)*uNorthDir;
+            RE_Direct(lamp,geometryPosition,geometryNormal,geometryViewDir,geometryClearcoatNormal,material,reflectedLight);
+          }
+        }`,
       )
       .replace(
         '#include <lights_fragment_maps>',
         `#include <lights_fragment_maps>
-        { vec3 Rw=reflect(-toEye,Nf);vec4 bo=bounced(vWP+Ng*.15,Nf),br=bounced(vWP+Ng*.15,Rw);
+        { vec3 Rw=reflect(-toEye,Nf);vec4 bo,br;bounced(vWP+Ng*.15,Nf,Rw,bo,br);
           float inside=float(all(greaterThan(vWP,uHallMin))&&all(lessThan(vWP,uHallMax)));
           float see=mix(mix(1.,.16,inside),clamp((bo.a+.012)/(.5+.5*Nf.y+.05),0.,1.),uProbe),seeR=mix(mix(1.,.1,inside),clamp((br.a+.01)/(.5+.5*Rw.y+.06),0.,1.),uProbe);
           // points measured inside the masonry of the front see no sky; out of doors a wall always sees some
@@ -461,7 +548,7 @@ export function patch(m: T.MeshStandardMaterial, f: Patch = {}) {
         `float ambientOcclusion=mix(hollow,1.,pool);reflectedLight.indirectDiffuse*=ambientOcclusion;reflectedLight.indirectSpecular*=mix(ambientOcclusion,1.,.3);`,
       );
   };
-  m.customProgramCacheKey = () => [wild ? `g${f.ground},${f.filled},${f.wet}` : own ? 'o' : '', f.key ?? '', f.leaf ? 'l' : '', f.cut ? 'c' : ''].join();
+  m.customProgramCacheKey = () => [wild ? `g${f.ground},${f.filled},${f.wet}` : own ? 'o' : '', f.key ?? '', f.leaf ? 'l' : '', f.cut ? 'c' : '', lime ? 'lime' : ''].join();
   patched.add(m);
   return m;
 }
@@ -474,8 +561,41 @@ const made = new Map<Finish, T.Material>();
 export function material(f: Finish): T.Material {
   let m = made.get(f);
   if (m) return m;
-  if (f.glass)
-    m = patch(new T.MeshStandardMaterial({ color: 0x1a1c18, roughness: 0.22, metalness: 0, transparent: true, opacity: 0.5, depthWrite: false, side: T.DoubleSide, vertexColors: true }), { wet: 0, key: 'glass' });
+  if (f === finish.wick)
+    m = new T.ShaderMaterial({
+      uniforms: { time: shared.time },
+      transparent: true, blending: T.AdditiveBlending, depthWrite: true, vertexColors: true,
+      vertexShader: `
+        varying vec3 local,direction;
+        varying float phase;
+        void main(){
+          local=color;
+          phase=dot(position-local,vec3(.28,.44,.34));
+          vec4 view=modelViewMatrix*vec4(position,1.);
+          direction=view.xyz*mat3(modelViewMatrix);
+          gl_Position=projectionMatrix*view;
+        }`,
+      fragmentShader: wick,
+    });
+  else if (f === finish.globe)
+    m = patch(new T.MeshStandardMaterial({ color: 0x342d24, roughness: .134, transparent: true, depthWrite: false, side: T.DoubleSide }), {
+      wet: 0, key: 'globe', pars: 'varying vec3 globe;', vertex: 'globe=position;',
+      colour: `
+        // Mould marks, oil and smoke around the lip of the chimney stay in
+        // the glass's own frame as the launch rolls.
+        float film=n3(globe*125.+1.)*.65+n3(globe*860.)*.35;
+        float soot=smoothstep(.108,.133,globe.y+.01*(film-.5));
+        float edge=pow(1.-abs(dot(Ng,toEye)),2.55);
+        vec3 streaks=texture2D(uBlot,globe.xz*4.1+globe.y*.57).rgb-.5;
+        Nf=normalize(Ng+.043*streaks);
+        float glint=pow(max(0.,1.-abs(dot(Nf,toEye))),5.);
+        float warmth=1.+.06*sin(uTime*9.7)+.035*sin(uTime*17.4);
+        diffuseColor.a=clamp(.065+.12*film+.245*soot+.54*edge,.05,.92);
+        nra.b=.64+film+soot;
+        totalEmissiveRadiance+=vec3(.41,.164,.035)*warmth*(.11*film+glint*.82+.13*edge)*(1.-soot*.6);`,
+    });
+  else if (f.glass)
+    m = patch(new T.MeshStandardMaterial({ color: 0x262b26, roughness: 0.22, metalness: 0, transparent: true, opacity: 0.5, depthWrite: false, side: T.DoubleSide, vertexColors: true }), { wet: 0, key: 'glass', colour: oldGlass });
   else if (f.ground !== undefined) m = patch(new T.MeshStandardMaterial({ color: f.color ?? 0xffffff, roughness: f.rough ?? 1, metalness: 0, vertexColors: true }), f);
   else {
     const maps = bake(f.surface),
@@ -486,6 +606,27 @@ export function material(f: Finish): T.Material {
       std.emissiveIntensity = f.power ?? 1;
     }
     const q: Patch = { ...f, maps, size, deep, metalMap: metal };
+    if (f.canopy) {
+      q.key = 'leaves';
+      q.colour = `
+        // Gaps between sprays break up the outline of a distant crown.
+        float foliage=.48*n3(vWP*2.7)+.33*n3(vWP.yzx*6.9)+.19*n3(vWP.zxy*19.);
+        float rim=max(0.,dot(Ng,toEye));
+        if(foliage+.51*rim<.631)discard;
+        diffuseColor.rgb*=mix(.53,2.25,smoothstep(.33,.73,foliage));
+      `;
+    }
+    // The heat shows through cracks in a layer of grey clinker.
+    if (f === finish.ember) {
+      q.key = 'clinker';
+      q.colour = `
+        float cinder=n3(vWP*36.)*.51+n3(vWP.zxy*81.+6.)*.29+n3(vWP.yzx*220.)*.2;
+        float hot=smoothstep(.22,.74,cinder+.04*sin(uTime*3.1+vWP.x*23.+vWP.z*17.));
+        float vein=1.-smoothstep(.007,.045,abs(cinder-.42));
+        diffuseColor.rgb*=mix(5.,.53,hot);
+        totalEmissiveRadiance=vec3(1.,.04+.117*hot*hot,.017*hot)*(.012+1.93*hot*hot+.88*vein);
+      `;
+    }
     m = patch(std, f.thin ? { ...q, key: 'thin', vertex: `{vec3 q=(modelMatrix*vec4(transformed,1.)).xyz;transformed+=normal*max(0.,distance(q,cameraPosition)*.00062-${f.thin.toFixed(4)});}` } : q);
   }
   made.set(f, m);

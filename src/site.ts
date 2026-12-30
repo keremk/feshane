@@ -28,7 +28,7 @@ export const landmarks = {
   cezeri: [-10, -164] as [number, number],
   shah: [125, -110] as [number, number],
   humbarahane: [16, 479] as [number, number],
-  karaagac: [712, 512] as [number, number],
+  karaagac: [692, 527] as [number, number],
   loti: [1090, 60] as [number, number],
   yavuz: place(41.0267, 28.9514),
   fatih: place(41.0197, 28.9498),
@@ -40,4 +40,11 @@ export const landmarks = {
   silahtaraga: place(41.0675, 28.9456),
   ayvansaray: local(440, -690),
 };
+// The apron follows the local tangent of the opposite shore. Positive
+// depth runs from the sheds out towards the channel.
+export const opposite = { turn: 2.2, level: .54 };
+export function atDepot(x: number, z: number) {
+  const [a, b] = landmarks.karaagac, c = Math.cos(opposite.turn), s = Math.sin(opposite.turn);
+  return { along: (x - a) * c - (z - b) * s, depth: (x - a) * s + (z - b) * c };
+}
 export const inHall = (x: number, y: number, z: number) => x > -65.2 && x < 65.2 && z > -62.8 && z < -0.35 && y < 8.5;

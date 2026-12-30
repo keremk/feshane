@@ -219,7 +219,7 @@ function weld(st: { pos: number[]; nor: number[]; uv: number[]; col: number[] })
 }
 // Layer 1 also appears in the mirror of the water
 function dress(mesh: T.Mesh, f: Finish, opt: { cast?: boolean; receive?: boolean; reflect?: boolean }) {
-  mesh.castShadow = (opt.cast ?? true) && !f.glass;
+  mesh.castShadow = (opt.cast ?? true) && !f.glass && f.glow === undefined;
   mesh.receiveShadow = opt.receive ?? true;
   if (opt.reflect ?? true) mesh.layers.enable(1);
   // what throws the shadows of lamps, and what light bounces from
@@ -227,6 +227,7 @@ function dress(mesh: T.Mesh, f: Finish, opt: { cast?: boolean; receive?: boolean
   if (!f.glass && f.glow === undefined) mesh.layers.enable(measured);
   mesh.matrixAutoUpdate = false;
   if (f.glass) mesh.renderOrder = 5;
+  if (f.glow && mesh.material instanceof T.ShaderMaterial && mesh.material.transparent) mesh.renderOrder = -1;
 }
 
 const cache = new Map<string, T.BufferGeometry>();

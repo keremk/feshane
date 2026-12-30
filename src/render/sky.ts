@@ -32,7 +32,9 @@ export class Sky {
   private moon: T.Mesh<T.PlaneGeometry, T.ShaderMaterial>;
   private dome: T.Mesh;
   private pmrem: T.PMREMGenerator;
-  private envScene = new T.Scene();
+  private panorama = new T.WebGLRenderTarget(1024, 512, { type: T.HalfFloatType, depthBuffer: false, wrapS: T.RepeatWrapping });
+  private skyQuad: T.Mesh;
+  private flat = new T.OrthographicCamera(-1, 1, 1, -1, 0, 1);
   private env?: T.WebGLRenderTarget;
   private gl: T.WebGLRenderer;
 
@@ -91,12 +93,16 @@ export class Sky {
         void main(){vec2 p=(vUv-.5)*2.;float r=length(p);if(r>1.)discard;
           vec3 n=vec3(p,sqrt(max(0.,1.-r*r)));float ph=acos(clamp(1.-2.*uMoonLit,-1.,1.));
           vec3 l=vec3(cos(uTilt)*sin(ph),sin(uTilt)*sin(ph),-cos(ph));
-          float lit=smoothstep(-.04,.16,dot(n,l));
+          float mu=max(0.,dot(n,l));
+          float lit=smoothstep(-.03,.12,dot(n,l))*(.55+.9*mu/(mu+n.z+.04));
           float sea=texture2D(uNoise,p*.17+.21).r*.7+texture2D(uNoise,p*.5+.6).g*.3;
-          vec3 c=mix(vec3(.52,.53,.55),vec3(1.,.97,.90),smoothstep(.40,.62,sea))*(lit*3.4+.012);
-          float k=clouds(uMoonDir).x;
-          float a=smoothstep(1.,.95,r);gl_FragColor=vec4(c*(1.-k*.93)*mix(vec3(1.,.62,.34),vec3(1.),smoothstep(1.,16.,uMoonAlt)),a*(1.-k*.85));}`,
+          vec3 c=mix(vec3(.61,.63,.66),vec3(1.,.96,.89),smoothstep(.40,.62,sea))*lit;
+          vec2 k=clouds(uMoonDir);
+          float a=1.-smoothstep(.934,1.,r);
+          float light=exp(-5.4*k.x*k.y)*smoothstep(-2.,1.,uMoonAlt);
+          gl_FragColor=vec4(c*light*5.6*mix(vec3(1.,.62,.34),vec3(1.),smoothstep(1.,16.,uMoonAlt)),a);}`,
         transparent: true,
+        blending: T.AdditiveBlending,
         depthWrite: false,
       }),
     );
@@ -104,18 +110,23 @@ export class Sky {
     this.moon.renderOrder = -8;
     this.moon.layers.enable(1);
     this.group.add(this.dome, this.points, this.moon);
-    // A second sky with a dark ground lights the scene from all sides
-    const copy = new T.Mesh(
-      new T.SphereGeometry(50, 32, 16),
+    // Keep both the sky and its filtered reflection map alive across weather
+    // and clock changes. The reflection map includes the ground hemisphere.
+    this.skyQuad = new T.Mesh(
+      new T.PlaneGeometry(2, 2),
       new T.ShaderMaterial({
         uniforms: this.uniforms,
-        vertexShader: 'varying vec3 vD;void main(){vD=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-        fragmentShader: `varying vec3 vD;${sky} void main(){vec3 d=normalize(vD);vec3 up=skyLight(vec3(d.x,max(d.y,.03),d.z),true);
-          vec3 gr=skyLight(vec3(0.,1.,0.),true)*vec3(.20,.17,.13);gl_FragColor=vec4(mix(gr,min(up,vec3(9.)),smoothstep(-.08,.04,d.y)),1.);}`,
-        side: T.BackSide,
+        vertexShader: 'varying vec2 vUv;void main(){vUv=uv;gl_Position=vec4(position.xy,0.,1.);}',
+        fragmentShader: `varying vec2 vUv;${sky} void main(){
+          vec2 a=(vUv-.5)*vec2(6.2831853,3.14159265);
+          vec3 d=vec3(cos(a.x)*cos(a.y),sin(a.y),sin(a.x)*cos(a.y));
+          vec3 up=skyLight(normalize(vec3(d.x,max(d.y,.03),d.z)),true);
+          vec3 gr=skyLight(vec3(0.,1.,0.),true)*vec3(.20,.17,.13);
+          gl_FragColor=vec4(mix(gr,min(up,vec3(9.)),smoothstep(-.08,.04,d.y)),1.);}`,
+        depthTest: false, depthWrite: false,
       }),
     );
-    this.envScene.add(copy);
+    this.skyQuad.frustumCulled = false;
   }
   set(day: number, hour: number) {
     const m = (this.now = moment(day, hour)),
@@ -129,16 +140,18 @@ export class Sky {
     this.catalog.forEach((q, i) => pos.setXYZ(i, ...starDirection(q[0], q[1], m.sidereal)));
     pos.needsUpdate = true;
     this.moon.position.set(...m.moon).multiplyScalar(1000);
-    this.moon.scale.setScalar(1000 * 2 * Math.tan(0.0062));
+    this.moon.scale.setScalar(1000 * 2 * Math.tan(0.0051));
     this.moon.lookAt(0, 0, 0);
     // The lit limb looks at the sun
     const away = u.uSunDir.value.clone().applyQuaternion(this.moon.quaternion.clone().invert());
     this.moon.material.uniforms.uTilt.value = Math.atan2(away.y, away.x);
   }
   environment() {
-    const old = this.env;
-    this.env = this.pmrem.fromScene(this.envScene, 0, 0.1, 100);
-    old?.dispose();
+    const before = this.gl.getRenderTarget();
+    this.gl.setRenderTarget(this.panorama);
+    this.gl.render(this.skyQuad, this.flat);
+    this.gl.setRenderTarget(before);
+    this.env = this.pmrem.fromEquirectangular(this.panorama.texture, this.env);
     return this.env.texture;
   }
   tick(time: number, dt: number, wind: number, px: number) {

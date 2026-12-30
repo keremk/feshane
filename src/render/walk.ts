@@ -38,12 +38,14 @@ export class Walk {
   private bob = 0;
   private camera: T.PerspectiveCamera;
   private canvas: HTMLCanvasElement;
+  private ground: (x: number, z: number) => number;
   busy = false;
   onStep?: (hard: number) => void;
   onMove?: () => void;
-  constructor(camera: T.PerspectiveCamera, canvas: HTMLCanvasElement) {
+  constructor(camera: T.PerspectiveCamera, canvas: HTMLCanvasElement, ground: (x: number, z: number) => number) {
     this.camera = camera;
     this.canvas = canvas;
+    this.ground = ground;
     camera.rotation.order = 'YXZ';
     let from: { x: number; y: number } | undefined;
     canvas.addEventListener('pointerdown', (e) => {
@@ -84,6 +86,7 @@ export class Walk {
   set(x: number, z: number, yaw: number, pitch = 0, height?: number) {
     this.at.set(x, height === undefined ? floorAt(x, z) : height, z);
     this.fly = height !== undefined;
+    this.eye = this.fly ? 0 : this.low ? 0.75 : 1.68;
     this.yaw = yaw;
     this.pitch = pitch;
     this.speed.set(0, 0, 0);
@@ -106,7 +109,7 @@ export class Walk {
     const { at, speed } = this;
     if (this.fly) {
       at.addScaledVector(speed, dt);
-      at.y = Math.max(at.y, -2.4);
+      at.y = Math.max(at.y, this.ground(at.x, at.z));
       this.eye += (0 - this.eye) * Math.min(1, dt * 6);
       if (Math.abs(this.eye) < 0.001) this.eye = 0;
     } else {

@@ -77,9 +77,10 @@ export const surfaces: Record<string, Surface> = {
     float v=smoothstep(.0,.5,vein);vec2 a=uv*2.;vec3 d=C0(a);float dl=dot(d,vec3(.33));
     col=mix(vec3(.53,.535,.52),vec3(.62,.605,.555),v)*(.9+.2*fbm(uv*17.,vec2(17),4));
     float dirt=smoothstep(.30,.10,dl)*.75+.25*smoothstep(.45,.75,fbm(uv*9.,vec2(9),5));
-    col=mix(col,col*vec3(.36,.33,.26),clamp(dirt,0.,1.));
-    col*=mix(.62,1.08,smoothstep(.2,.62,fbm(vec2(uv.x*14.,uv.y*4.),vec2(14,4),6)));
-    nxy=N0(a)*.55;h=0.;hb=.0008*w;rough=mix(.45,.86,clamp(dirt+.2,0.,1.));ao=1.;
+    col=mix(col,col*vec3(.57,.53,.46),clamp(dirt,0.,1.));
+    col*=mix(.79,1.13,smoothstep(.2,.62,fbm(vec2(uv.x*14.,uv.y*4.),vec2(14,4),6)));
+    col*=1.-.14*smoothstep(.095,.005,vein);
+    nxy=N0(a)*.31;h=0.;hb=.00046*w;rough=mix(.34,.75,clamp(dirt+.1,0.,1.));ao=1.;
     `,
   },
   // Blocks of the quay wall
@@ -143,6 +144,20 @@ export const surfaces: Record<string, Surface> = {
     vec3 m=A0(uv);col=C0(uv);float l=dot(col,vec3(.3,.6,.1));
     col=mix(col,vec3(l)*vec3(1.1,1.05,.98),.5)*1.9*mix(.6,1.15,fbm(vec2(uv.x*26.,uv.y*3.),vec2(26,3),4));
     nxy=N0(uv);ao=m.r;rough=m.g;h=H0(uv)*.02;
+    `,
+  },
+  // Individual barrel tiles already have a curved profile, lips and joints.
+  clay: {
+    size: .9,
+    px: 1024,
+    scans: ['worn_mossy_plasterwall'],
+    body: `
+    float grain=fbm(uv*83.,vec2(83),4), wear=fbm(uv*7.,vec2(7),6);
+    vec3 m=A0(uv);
+    float moss=smoothstep(.57,.72,wear+.18*(grain-.5));
+    col=mix(vec3(.86),vec3(.39,.5,.31),moss)*(.73+.53*grain)*(.65+.9*dot(C0(uv),vec3(.33)));
+    rough=.59+.22*m.g;ao=.24+.76*m.r;
+    hb=.0004*grain+.0015*moss;nxy=.39*N0(uv);
     `,
   },
   tiles: {

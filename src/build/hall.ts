@@ -2,7 +2,7 @@
 import { Stock } from '../render/models.ts';
 import * as T from 'three';
 import { Build, matrix, random, ball } from '../render/kit.ts';
-import { finish, shared } from '../render/materials.ts';
+import { finish } from '../render/materials.ts';
 import { archivolt, cornice, moulding, planks, sash, wall, type Opening } from './parts.ts';
 import { solid } from '../render/walk.ts';
 import type { Context } from '../world.ts';
@@ -15,7 +15,7 @@ export const X = 65.5,
 export const columnsX = Array.from({ length: 24 }, (_, i) => -X + bayX * (i + 1));
 export const columnsZ = Array.from({ length: 11 }, (_, i) => -0.4 - bayZ * (i + 1));
 const o = (x: number, w = 1.5, y = 1.15, top = 2.95): Opening => ({ x, y, top, w });
-const frontX = Array.from({ length: 13 }, (_, i) => 12.45 + i * 4.08);
+const frontX = [5.9, ...Array.from({ length: 13 }, (_, i) => 12.45 + i * 4.08)];
 
 export function hall(c: Context) {
   const all = new T.Group(),
@@ -26,7 +26,7 @@ export function hall(c: Context) {
   const side = (long: number, xs: number[], doors: Opening[], put: { at: [number, number, number]; turn?: [number, number, number] }, name: string) =>
     b.within(put, () => {
       const holes = xs.map((x) => o(x));
-      wall(b, -long / 2, long / 2, 0, tall, 0, 0.75, finish.rubble, [...holes, ...doors]);
+      wall(b, -long / 2, long / 2, 0, tall, 0, 0.75, finish.washedStone, [...holes, ...doors]);
       // string course between the arches, sills, surrounds
       const edges = [...holes, ...doors].map((h) => [h.x - h.w / 2 - 0.26, h.x + h.w / 2 + 0.26]).sort((p, q) => p[0] - q[0]);
       let at = -long / 2;
@@ -41,7 +41,7 @@ export function hall(c: Context) {
       for (const h of holes) b.box(h.w + 0.24, 0.13, 0.36, finish.stone, { at: [h.x, h.y - 0.065, 0] }, 0.015);
       const run = (x0: number, x1: number) => {
         moulding(b, cornice(0.34, 0.24), x0, x1, tall - 0.04, 0, finish.stone);
-        b.box(x1 - x0, 0.86, 0.5, finish.brick, { at: [(x0 + x1) / 2, tall + 0.7, -0.27] });
+        b.box(x1 - x0, 0.86, 0.5, finish.washedBrick, { at: [(x0 + x1) / 2, tall + 0.7, -0.27] });
         for (let x = x0; x < x1 - 0.1; ) {
           const w = Math.min(1.1 + r() * 0.5, x1 - x);
           b.box(w - 0.012, 0.15, 0.68, finish.stone, { at: [x + w / 2, tall + 1.2 + (r() - 0.5) * 0.012, -0.26] }, 0.02);
@@ -112,12 +112,35 @@ export function hall(c: Context) {
   q.box(1.6, 0.14, 0.03, finish.boards, { at: [0, 2.7, -0.26], turn: [0, 0, -0.06] });
   all.add(q.instances(shut));
 
-  all.add(roof(), columns(c.ticks), floor());
+  all.add(roof(), repairs(), columns(c.views), floor());
   return all;
 }
 
 const eaves = 5.0,
   ridge = 6.75;
+
+// Salvaged boards over individual panes and seams in the metal sheeting.
+// Make a single batch across the whole shed so no two bays match.
+function repairs() {
+  const b = new Build('Patches on the north lights');
+  const r = random(1894);
+  for (let i = 0; i < 25; ++i) {
+    const x = -X + i * bayX;
+    for (let z = Z + .75; z < -1.4; z += .65) {
+      if (r() > .052) continue;
+      const start = r() < .5 ? 0 : .5;
+      const whole = r() < .28;
+      const f = whole ? .5 : start + .25;
+      const tint = r() < .4 ? 0x716356 : 0x594938;
+      b.within({ at: [x + 4.17 + f, ridge + .025 - f * 1.64, z + .325], turn: [0, 0, -1.023] }, () => {
+        for (let n = -1; n <= 1; ++n)
+          b.box((whole ? 1.94 : .99) + r() * .046, .032, .221, finish.boardsIn,
+            { at: [r() * .022, 0, .224 * n], tint });
+      });
+    }
+  }
+  return b.finish({ reflect: false });
+}
 // One tooth of the roof: a long tin slope and a short steep face of glass towards the north
 function roof() {
   const depth = -Z - 1.5,
@@ -158,7 +181,7 @@ function roof() {
   b.box(0.12, 0.24, depth, finish.truss, { at: [bayX, eaves - 0.24, zm] });
   return b.instances(Array.from({ length: 25 }, (_, i) => matrix({ at: [-X + i * bayX, 0, 0] })));
 }
-function columns(ticks: Context['ticks']) {
+function columns(views: Context['views']) {
   const s = new Stock({ inside: true, far: [3.2, 11] });
   for (const [i, x] of columnsX.entries())
     for (const [k, z] of columnsZ.entries()) {
@@ -167,9 +190,8 @@ function columns(ticks: Context['ticks']) {
     }
   const all = s.crowds();
   // From far out nobody sees them
-  ticks.push(() => {
-    const e = shared.camera.value.elements;
-    all.visible = e[14] < 40 && e[13] < 20;
+  views.push((eye) => {
+    all.visible = !eye || (eye.position.z < 40 && eye.position.y < 20 && Math.abs(eye.position.x) < 94);
   });
   return all;
 }
