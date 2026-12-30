@@ -1,11 +1,12 @@
 import * as T from 'three';
+import { quality } from './render/quality.ts';
 import { Film } from './render/film.ts';
 import { Cadence, previewSize, resolutions, type Resolution } from './render/cadence.ts';
 import { castNorth, north } from './render/northlight.ts';
 import { casts, Lamps } from './render/lamps.ts';
-import { countLamps, dropScans, layGround, loadScans, openWorkshop, shared } from './render/materials.ts';
+import { countLamps, loadScans, openWorkshop, shared } from './render/materials.ts';
 import { Probes } from './render/probes.ts';
-import { loadModels, sortCrowds } from './render/models.ts';
+import { dropModelPictures, loadModels, sortCrowds } from './render/models.ts';
 import { Rain } from './render/rain.ts';
 import { Sky } from './render/sky.ts';
 import { Walk } from './render/walk.ts';
@@ -43,7 +44,7 @@ const scene = new T.Scene(),
   key = new T.DirectionalLight(0xffffff, 1);
 openWorkshop(gl, lamps, probes);
 key.castShadow = true;
-key.shadow.mapSize.set(4096, 4096);
+key.shadow.mapSize.setScalar(quality.key);
 key.shadow.camera.left = key.shadow.camera.bottom = -112;
 key.shadow.camera.right = key.shadow.camera.top = 112;
 key.shadow.camera.near = 10;
@@ -81,7 +82,7 @@ let exposure = 5, lit: State | undefined;
 export function apply() {
   const { day, hour, mood, moonbox } = state;
   // A camera move or starting the rehearsal at the default time needs
-  // neither a new filtered sky nor a 4096-square light map.
+  // neither a new filtered sky nor a new light map.
   if (lit && day === lit.day && hour === lit.hour && mood === lit.mood && moonbox === lit.moonbox) return;
   sky.set(day, hour);
   const w = (weather = report(day, hour, mood)),
@@ -505,34 +506,50 @@ function warmViews() {
     fit();
   }
 }
+const loading = document.querySelector('#loading')!,
+  said = document.querySelector('#step')!,
+  bar = document.querySelector<HTMLProgressElement>('#done')!;
+let failed = false;
+function fail(message: string) {
+  if (failed) return;
+  failed = true;
+  ready = false;
+  loading.classList.remove('away');
+  document.body.classList.remove('screening');
+  document.body.classList.add('clean');
+  said.textContent = message;
+  const retry = document.createElement('a');
+  retry.href = location.href;
+  retry.textContent = 'Reload scene';
+  bar.replaceWith(retry);
+}
+canvas.addEventListener('webglcontextlost', () => fail('The browser lost the graphics connection.'));
+
 async function open() {
-  const loading = document.querySelector('#loading')!,
-    said = document.querySelector('#step')!,
-    bar = document.querySelector<HTMLProgressElement>('#done')!;
-  const pause = () => new Promise((r) => setTimeout(r, 0));
+  const pause = async () => {
+    await new Promise(resolve => setTimeout(resolve, 0));
+    if (failed || gl.getContext().isContextLost()) throw new Error('Graphics context lost during loading.');
+  };
   await loadScans((k) => ((said.textContent = 'Unpacking stone, wood and iron'), (bar.value = k * 0.3)));
   await loadModels((k) => ((said.textContent = 'Fetching the arms and the stores'), (bar.value = 0.3 + k * 0.1)));
   await pause();
-  layGround();
   for (const [i, [name, build]] of steps.entries()) {
     said.textContent = name;
-    bar.value = 0.4 + (0.6 * i) / steps.length;
+    bar.value = 0.4 + (0.35 * i) / steps.length;
     await pause();
     const t = performance.now();
     await build(ctx);
     if (import.meta.env.DEV) console.info(name, Math.round(performance.now() - t), 'ms');
   }
-  said.textContent = 'Lighting the lamps';
-  bar.value = 1;
+  dropModelPictures();
+  said.textContent = 'Setting the sky';
+  bar.value = .75;
   await pause();
-  dropScans();
   // The boats are modelled around (0,0,0). Moor them before baking the
   // stationary lanterns or their hulls cast giant shadows through the gate.
   ride(0);
   scene.updateMatrixWorld();
-  castNorth(gl, scene);
-  lamps.cast(gl, scene);
-  await probes.load(`${import.meta.env.BASE_URL}light.bin`);
+  const light = probes.load(`${import.meta.env.BASE_URL}light.bin`);
   const was = sessionStorage.getItem(place);
   if (was) {
     const s = JSON.parse(was);
@@ -542,7 +559,31 @@ async function open() {
     go(shots[0]);
     apply();
   }
-  warmViews();
+  // Compile for the same offscreen colour space as draw(). Compiling for
+  // the canvas instead creates a second set of unused shader programs.
+  gl.setRenderTarget(nothing);
+  const programs = gl.compileAsync(scene, camera);
+  gl.setRenderTarget(null);
+  castNorth(gl, scene);
+  said.textContent = 'Lighting the lamps';
+  await lamps.cast(gl, scene, async fraction => {
+    bar.value = .78 + .14 * fraction;
+    if (quality.mobile) await finishBatch(gl.getContext() as WebGL2RenderingContext);
+    else await pause();
+  });
+  said.textContent = 'Preparing the camera';
+  bar.value = .93;
+  await Promise.all([light, programs]);
+  await pause();
+  // On mobile, leave the two extra camera angles until they are visited.
+  if (quality.mobile) fit();
+  else warmViews();
+  said.textContent = 'Developing the first frame';
+  bar.value = .97;
+  await pause();
+  step(performance.now(), 0);
+  await finishBatch(gl.getContext() as WebGL2RenderingContext);
+  if (failed) return;
   interfaceOf({
     walk, film, canvas, state, stops, sound, weather: () => weather, apply, go, still, preview,
     playing: () => !!rehearsal,
@@ -556,6 +597,7 @@ async function open() {
       fit();
     },
   });
+  bar.value = 1;
   ready = true;
   last = performance.now();
   loading.classList.add('away');
@@ -601,7 +643,10 @@ async function measure(bounces = 3) {
   }
 }
 requestAnimationFrame(tick);
-void open();
+void open().catch(error => {
+  console.error(error);
+  fail('Could not open the scene.');
+});
 if (import.meta.env.DEV) Object.assign(window, { feshane: {
   walk, film, sound, still, ctx, probes, countLamps, measure, state, apply, go, shots, stops,
   gl, scene, camera, lamps, water, key, sky, draw, hold, mark, preview, totalFrames,

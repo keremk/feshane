@@ -3,6 +3,7 @@
 // sun and moon. The ironwork, missing panes, patched roof and stock cast
 // shadows into both the air and the light on the floor.
 import * as T from 'three';
+import { quality } from './quality.ts';
 import { casts } from './lamps.ts';
 
 export const north = {
@@ -13,7 +14,7 @@ export const north = {
 };
 
 export function castNorth(gl: T.WebGLRenderer, scene: T.Scene) {
-  const size = 3072;
+  const size = quality.roof;
   const depth = new T.DepthTexture(size, size, T.UnsignedIntType);
   depth.compareFunction = T.LessEqualCompare;
   depth.minFilter = depth.magFilter = T.LinearFilter;

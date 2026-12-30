@@ -2,6 +2,7 @@
 // describes stacks of heavy shells, ammunition wagons, rubbish and young grass in the yard, and sealed iron doors.
 // Nothing here has been put in order since the winter of 1918: it was driven in, dropped and left to the rain.
 import * as T from 'three';
+import { quality } from '../render/quality.ts';
 import { Build, matrix, random, ring, sweep, type V3 } from '../render/kit.ts';
 import { finish } from '../render/materials.ts';
 import { Stock } from '../render/models.ts';
@@ -100,7 +101,7 @@ export function yard(c: Context) {
   beam.position.copy(mid);
   beam.target.position.copy(new T.Vector3(0, -0.4, 14).applyMatrix4(lit));
   beam.castShadow = true;
-  beam.shadow.mapSize.set(2048, 2048);
+  beam.shadow.mapSize.setScalar(quality.headlights);
   beam.shadow.camera.near = 0.3;
   beam.shadow.camera.far = 48;
   // With a 30 cm near plane, even a .001 bias detaches a wheel's shadow

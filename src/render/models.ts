@@ -3,6 +3,7 @@
 import * as T from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { MeshoptSimplifier } from 'meshoptimizer/simplifier';
+import { quality } from './quality.ts';
 import { casts } from './lamps.ts';
 import { matrix, type Put } from './kit.ts';
 import { finish, material, picture, scanned, type Finish } from './materials.ts';
@@ -85,6 +86,13 @@ export async function loadModels(said: (part: number) => void) {
   const base = import.meta.env.BASE_URL + 'models/',
     files = ['arms', 'cloth', 'props', 'plants', 'vehicles', 'stores'],
     loader = new GLTFLoader();
+  // The model files embed square scans. Resize them at decode time too,
+  // so their full-size bitmaps and GPU copies never coexist on mobile.
+  if (quality.mobile) loader.register(parser => {
+    if (parser.textureLoader instanceof T.ImageBitmapLoader)
+      parser.textureLoader.setOptions({ premultiplyAlpha: 'none', resizeWidth: quality.surface, resizeHeight: quality.surface });
+    return { name: 'FeshaneMobileTextures' };
+  });
   let done = 0;
   const cut = new Map<string, T.Texture>(await Promise.all(leaves.map(async (n) => [n, await picture(`${base}${n}.webp`, true, false)] as const)));
   await Promise.all(
@@ -129,6 +137,21 @@ export async function loadModels(said: (part: number) => void) {
   for (const [name, model] of shelf) silhouette(name, model);
   for (const n of leaves) for (const [k, m] of pictures) if (k.startsWith(n)) m.map = cut.get(n)!;
 }
+// Both indoor and outdoor skins can use the same source. Release it once
+// the last crowd is built, before allocating the shadow maps.
+export function dropModelPictures() {
+  const originals = new Set<T.Texture>();
+  for (const m of pictures.values()) {
+    for (const t of [m.map, m.normalMap, m.roughnessMap, m.metalnessMap, m.aoMap]) if (t) originals.add(t);
+    m.dispose();
+  }
+  for (const t of originals) {
+    t.dispose();
+    (t.image as ImageBitmap).close?.();
+  }
+  pictures.clear();
+}
+
 function skin(name: string, inside: boolean): T.Material {
   const known = names[name];
   if (known) return material(known[inside ? 1 : 0]);

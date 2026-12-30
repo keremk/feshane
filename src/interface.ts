@@ -1,6 +1,7 @@
 // The panel over the picture. All of it can be hidden with H.
 import type { Film } from './render/film.ts';
 import { resolutions, type Resolution } from './render/cadence.ts';
+import { quality } from './render/quality.ts';
 import type { Walk } from './render/walk.ts';
 import type { State } from './main.ts';
 import type { Sound } from './sound.ts';
@@ -39,17 +40,22 @@ const clock = (h: number) => {
 export function interfaceOf(d: Desk) {
   const { walk, film, canvas, state, stops, sound } = d,
     hud = document.querySelector<HTMLElement>('#hud')!;
+  const help = quality.mobile ? 'Help' : 'Keys';
   hud.innerHTML = `
+    ${quality.mobile ? `<div id="stick" role="group" aria-label="Drag to move. Release to stop.">
+      <svg viewBox="0 0 100 100" aria-hidden="true"><path d="M45 13l5-5 5 5 M45 87l5 5 5-5 M13 45l-5 5 5 5 M87 45l5 5-5 5"/></svg>
+      <span>Move</span>
+    </div>` : ''}
     <div class="slate"><b></b><span></span></div>
     <div class="tools" role="toolbar" aria-label="Scene">
       <button data-sheet="shots" aria-expanded="false">Shots</button>
       <button data-sheet="light" aria-expanded="false">Time and weather</button>
       <button data-sheet="camera" aria-expanded="false">Camera</button>
-      <button data-sheet="keys" aria-expanded="false">Keys</button>
+      <button data-sheet="keys" aria-expanded="false">${help}</button>
       <button id="sound" aria-pressed="false">Sound</button>
     </div>
     <section class="sheet" id="shots" aria-label="Shots" hidden>
-      <button id="sequence">Play the camera sequence · ${totalFrames / 30} s<small>V to play · Esc or tap to return</small></button>
+      <button id="sequence">Play the camera sequence · ${totalFrames / 30} s<small>${quality.mobile ? 'Tap the scene to return' : 'V to play · Esc or tap to return'}</small></button>
       <div class="list">${shots.map((s, i) => `<button data-shot="${i}">${s.name}<small>${s.note}</small></button>`).join('')}</div>
     </section>
     <section class="sheet" id="light" aria-label="Time and weather" hidden>
@@ -78,15 +84,26 @@ export function interfaceOf(d: Desk) {
       <div class="row"><button id="still">Save 4K still</button><button id="dock">Move panel right</button></div>
       <p id="said" role="status">Stills always use full resolution and hide the panel.</p>
     </section>
-    <section class="sheet" id="keys" aria-label="Keys" hidden><dl>
+    <section class="sheet" id="keys" aria-label="${help}" hidden><dl>
+      ${quality.mobile ? `<dt>Move</dt><dd>Drag the circle up to walk forward, down to back up or sideways to sidestep. Release to stop.</dd>
+      <dt>Look</dt><dd>Drag the scene with your other thumb to turn while walking.</dd>
+      <dt>Shots</dt><dd>Jump to a viewpoint or play the sequence. Tap the scene to stop playback.</dd>
+      <dt>Crane</dt><dd>Turn on Crane in Camera to fly. Look up or down while moving forward to change height.</dd>` : `
       <dt>V</dt><dd>Play the sequence. Esc returns to your view.</dd>
       <dt>W A S D</dt><dd>Walk or hold Shift to run</dd><dt>Drag</dt><dd>Look around</dd><dt>L</dt><dd>Lock the pointer. Esc releases it.</dd><dt>C</dt><dd>Lower the camera while held</dd>
-      <dt>F</dt><dd>Lift off as a crane. E goes up and Q goes down.</dd><dt>1 to 9</dt><dd>Go to a shot</dd><dt>B</dt><dd>2.39 frame</dd><dt>M</dt><dd>Sound</dd><dt>P</dt><dd>Save a 4K still</dd><dt>H</dt><dd>Hide or show the panel</dd></dl></section>`;
+      <dt>F</dt><dd>Lift off as a crane. E goes up and Q goes down.</dd><dt>1 to 9</dt><dd>Go to a shot</dd><dt>B</dt><dd>2.39 frame</dd><dt>M</dt><dd>Sound</dd><dt>P</dt><dd>Save a 4K still</dd><dt>H</dt><dd>Hide or show the panel</dd>`}</dl></section>`;
   const $ = <E extends HTMLElement = HTMLInputElement>(id: string) => hud.querySelector<E>(`#${id}`)!,
     b = hud.querySelector('.slate b')!,
     s = hud.querySelector('.slate span')!;
+  const pad = hud.querySelector<HTMLElement>('#stick');
+  const stopWalking = pad && walk.bindStick(pad);
+  if (pad) canvas.setAttribute('aria-label', 'The Feshane depot at night. Drag to look. Drag the Move circle to walk.');
   const show = (id?: string) => {
     for (const q of hud.querySelectorAll<HTMLElement>('.sheet')) q.hidden = q.id !== id || !q.hidden;
+    if (pad) {
+      pad.hidden = !!hud.querySelector('.sheet:not([hidden])');
+      if (pad.hidden) stopWalking?.();
+    }
     for (const q of hud.querySelectorAll('[data-sheet]')) q.setAttribute('aria-expanded', String(!$(q.getAttribute('data-sheet')!).hidden));
   };
   const range: [string, () => number, (v: number) => void, (v: number) => string][] = [
@@ -167,6 +184,7 @@ export function interfaceOf(d: Desk) {
       }
     };
   function preview() {
+    stopWalking?.();
     show();
     canvas.focus();
     d.preview(!d.playing());
@@ -177,7 +195,10 @@ export function interfaceOf(d: Desk) {
     if (!t) return;
     if (t.id === 'sequence') preview();
     else if (t.dataset.sheet) show(t.dataset.sheet);
-    else if (t.dataset.shot) d.go(shots[Number(t.dataset.shot)]);
+    else if (t.dataset.shot) {
+      d.go(shots[Number(t.dataset.shot)]);
+      if (pad) show();
+    }
     else if (t.id === 'run') run();
     else if (t.id === 'raid') (Object.assign(state, { day: 21, hour: 23.4, mood: 'record', moonbox: 0, running: false }), d.apply());
     else if (t.id === 'bars') bars();

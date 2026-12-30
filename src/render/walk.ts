@@ -33,6 +33,7 @@ export class Walk {
   low = false;
   readonly at = new T.Vector3(0, 0, 20);
   private keys = new Set<string>();
+  private stick = new T.Vector2();
   private speed = new T.Vector3();
   private eye = 1.68;
   private bob = 0;
@@ -47,9 +48,10 @@ export class Walk {
     this.canvas = canvas;
     this.ground = ground;
     camera.rotation.order = 'YXZ';
-    let from: { x: number; y: number } | undefined;
+    let from: { id: number; x: number; y: number } | undefined;
     canvas.addEventListener('pointerdown', (e) => {
-      from = { x: e.clientX, y: e.clientY };
+      if (from) return;
+      from = { id: e.pointerId, x: e.clientX, y: e.clientY };
       canvas.setPointerCapture(e.pointerId);
       canvas.focus();
     });
@@ -61,12 +63,19 @@ export class Walk {
     };
     canvas.addEventListener('pointermove', (e) => {
       if (document.pointerLockElement === canvas) turn(e.movementX, e.movementY);
-      else if (from) {
+      else if (from?.id === e.pointerId) {
         turn(e.clientX - from.x, e.clientY - from.y);
-        from = { x: e.clientX, y: e.clientY };
+        from.x = e.clientX;
+        from.y = e.clientY;
       }
     });
-    addEventListener('pointerup', () => (from = undefined));
+    // Lifting the walking thumb must not end a simultaneous look gesture.
+    const endLook = (e: PointerEvent) => {
+      if (e.pointerId === from?.id) from = undefined;
+    };
+    canvas.addEventListener('pointerup', endLook);
+    canvas.addEventListener('pointercancel', endLook);
+    canvas.addEventListener('lostpointercapture', endLook);
     addEventListener('keydown', (e) => {
       if ((e.target as HTMLElement).closest?.('input,select,textarea')) return;
       if (e.metaKey || e.ctrlKey) return;
@@ -74,7 +83,50 @@ export class Walk {
       if (/^(Arrow|Space)/.test(e.code)) e.preventDefault();
     });
     addEventListener('keyup', (e) => this.keys.delete(e.code));
-    addEventListener('blur', () => this.keys.clear());
+    addEventListener('blur', () => {
+      from = undefined;
+      this.keys.clear();
+    });
+  }
+  bindStick(pad: HTMLElement) {
+    const knob = pad.querySelector('span')!;
+    let id: number | undefined, x = 0, y = 0, radius = 0;
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== id) return;
+      const dx = e.clientX - x, dy = e.clientY - y;
+      const distance = Math.hypot(dx, dy);
+      // A small dead zone lets the thumb rest on the centre without drifting.
+      const amount = T.MathUtils.clamp((distance - 5) / (radius - 5), 0, 1);
+      this.stick.set(dx, -dy).setLength(amount);
+      knob.style.transform = `translate(${this.stick.x * radius}px, ${-this.stick.y * radius}px)`;
+    };
+    const stop = () => {
+      id = undefined;
+      this.stick.set(0, 0);
+      knob.style.transform = '';
+      pad.classList.remove('moving');
+    };
+    const end = (e: PointerEvent) => {
+      if (e.pointerId === id) stop();
+    };
+    pad.addEventListener('pointerdown', e => {
+      if (id !== undefined) return;
+      const box = pad.getBoundingClientRect();
+      x = box.left + box.width / 2;
+      y = box.top + box.height / 2;
+      radius = (box.width - knob.offsetWidth) / 2;
+      id = e.pointerId;
+      pad.setPointerCapture(id);
+      pad.classList.add('moving');
+      move(e);
+    });
+    pad.addEventListener('pointermove', move);
+    pad.addEventListener('pointerup', end);
+    pad.addEventListener('pointercancel', end);
+    pad.addEventListener('lostpointercapture', end);
+    addEventListener('blur', stop);
+    document.addEventListener('visibilitychange', stop);
+    return stop;
   }
   lock() {
     try {
@@ -93,8 +145,8 @@ export class Walk {
   }
   tick(dt: number) {
     const k = this.keys,
-      f = (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0),
-      r = (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0),
+      f = this.stick.y + (k.has('KeyW') || k.has('ArrowUp') ? 1 : 0) - (k.has('KeyS') || k.has('ArrowDown') ? 1 : 0),
+      r = this.stick.x + (k.has('KeyD') || k.has('ArrowRight') ? 1 : 0) - (k.has('KeyA') || k.has('ArrowLeft') ? 1 : 0),
       u = (k.has('KeyE') || k.has('Space') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0),
       fast = k.has('ShiftLeft') || k.has('ShiftRight'),
       pace = this.fly ? (fast ? 28 : 7) : fast ? 4.6 : 1.55,

@@ -5,15 +5,15 @@ export const batchSize = 8;
 
 export async function finishBatch(gl: WebGL2RenderingContext, signal?: AbortSignal) {
   const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
-  if (!fence) throw new Error('Could not queue the next exposure.');
+  if (!fence) throw new Error('Could not queue graphics work.');
   try {
     gl.flush();
     for (;;) {
       await new Promise<void>(resolve => setTimeout(resolve, 8));
       signal?.throwIfAborted();
-      if (gl.isContextLost()) throw new Error('Graphics context lost during exposure.');
+      if (gl.isContextLost()) throw new Error('Graphics context lost.');
       const state = gl.clientWaitSync(fence, 0, 0);
-      if (state === gl.WAIT_FAILED) throw new Error('The exposure did not finish.');
+      if (state === gl.WAIT_FAILED) throw new Error('The graphics work did not finish.');
       if (state !== gl.TIMEOUT_EXPIRED) return;
     }
   } finally {

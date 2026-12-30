@@ -1,6 +1,7 @@
 // One shading model for everything: a surface put together from photo-scans, relief that shifts with the eye, the tint of
 // the part, dirt, dust and rain in world space, and lamps that throw shadows.
 import * as T from 'three';
+import { quality } from './quality.ts';
 import noise from '../shaders/noise.glsl?raw';
 import wick from '../shaders/wick.glsl?raw';
 import { layers, paving, surfaces } from './surfaces.ts';
@@ -128,8 +129,9 @@ quad.frustumCulled = false;
 
 type Scan = Record<'c' | 'n' | 'a' | 'h', T.Texture>;
 const scans = new Map<string, Scan>();
-const loader = new T.ImageBitmapLoader().setOptions({ imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-const upright = new T.ImageBitmapLoader().setOptions({ premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+const resize = quality.mobile ? { resizeWidth: quality.surface, resizeHeight: quality.surface } : {};
+const loader = new T.ImageBitmapLoader().setOptions({ ...resize, imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
+const upright = new T.ImageBitmapLoader().setOptions({ ...resize, premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
 export async function picture(url: string, srgb: boolean, flip = true) {
   const t = new T.Texture(await (flip ? loader : upright).loadAsync(url));
   t.flipY = false;
@@ -139,21 +141,40 @@ export async function picture(url: string, srgb: boolean, flip = true) {
   t.needsUpdate = true;
   return t;
 }
+// Bake the ground and the scanned surfaces before building geometry. Only
+// keep a source image until the last recipe that samples it has run.
 export async function loadScans(said: (part: number) => void) {
-  const names = new Set<string>([...Object.values(surfaces).flatMap((s) => s.scans ?? []), ...paving.scans, ...layers.map((l) => l.scan).filter(Boolean)]);
+  const recipes = [
+    { names: [...new Set([...paving.scans, ...layers.map(l => l.scan).filter(Boolean)])], run: layGround },
+    ...Object.entries(surfaces).filter(([, s]) => s.scans).map(([name, s]) => ({
+      names: s.scans!, run: () => bake(name),
+    })),
+  ];
+  const last = new Map<string, number>();
+  recipes.forEach(({ names }, i) => names.forEach(name => last.set(name, i)));
+  // Fetch in first-use order, a few sets at a time to avoid a network
+  // round trip per recipe. Each set contains four separate images.
+  const pending = [...last.keys()];
   let done = 0;
-  await Promise.all(
-    [...names].map(async (n) => {
-      const [c, nn, a, h] = await Promise.all((['c', 'n', 'a', 'h'] as const).map((k) => picture(`${import.meta.env.BASE_URL}scans/${n}-${k}.jpg`, k === 'c')));
-      scans.set(n, { c, n: nn, a, h });
-      said(++done / names.size);
-    }),
-  );
-}
-// The scans themselves are not needed once the surfaces are made
-export function dropScans() {
-  for (const s of scans.values()) for (const t of Object.values(s)) (t.dispose(), (t.image as ImageBitmap).close?.());
-  scans.clear();
+  for (const [i, { names, run }] of recipes.entries()) {
+    if (names.some(n => !scans.has(n))) {
+      const batch = pending.splice(0, Math.max(5, names.length));
+      await Promise.all(batch.map(async n => {
+        const [c, normal, a, h] = await Promise.all((['c', 'n', 'a', 'h'] as const).map(k =>
+          picture(`${import.meta.env.BASE_URL}scans/${n}-${k}.jpg`, k === 'c')));
+        scans.set(n, { c, n: normal, a, h });
+        said(++done / last.size);
+      }));
+    }
+    run();
+    for (const n of names) if (last.get(n) === i) {
+      for (const t of Object.values(scans.get(n)!)) {
+        t.dispose();
+        (t.image as ImageBitmap).close?.();
+      }
+      scans.delete(n);
+    }
+  }
 }
 
 export function openWorkshop(renderer: T.WebGLRenderer, lamps: Lamps, probes: Probes) {
@@ -224,7 +245,7 @@ function bake(name: string): Maps {
   const have = baked.get(name);
   if (have) return have;
   const s = surfaces[name],
-    px = s.px ?? 1024,
+    px = Math.min(s.px ?? 1024, quality.surface),
     to: [T.WebGLRenderTarget, T.WebGLRenderTarget] = [shelf(px, true), shelf(px, false)];
   cook({ ...s, px }, to);
   to[0].texture.repeat.setScalar(1 / s.size);
@@ -233,8 +254,8 @@ function bake(name: string): Maps {
   return maps;
 }
 // The layers of the ground, in one array
-export function layGround() {
-  const px = 2048,
+function layGround() {
+  const px = Math.min(2048, quality.surface),
     make = (srgb: boolean) => {
       const t = new T.WebGLArrayRenderTarget(px, px, layers.length, { depthBuffer: false, generateMipmaps: true, minFilter: T.LinearMipmapLinearFilter, magFilter: T.LinearFilter, wrapS: T.RepeatWrapping, wrapT: T.RepeatWrapping, anisotropy: 8 });
       t.texture.colorSpace = srgb ? T.SRGBColorSpace : T.NoColorSpace;
@@ -247,7 +268,7 @@ export function layGround() {
 }
 // A scanned object brings its own pictures
 export function scanned(c: T.Texture, n: T.Texture, a: T.Texture, o: Partial<Finish> & { cut?: number; leaf?: boolean; metal?: number; vertex?: string; colour?: string; pars?: string; key?: string; tint?: number } = {}) {
-  const px = c.image.width,
+  const px = Math.min(c.image.width, quality.surface),
     to: [T.WebGLRenderTarget, T.WebGLRenderTarget] = [shelf(px, true), shelf(px, false)];
   const name = `scan ${c.uuid}`;
   scans.set(name, { c, n, a, h: a });

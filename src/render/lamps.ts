@@ -1,6 +1,7 @@
 // Lanterns, stove fires and headlamps. Each lamp near the site keeps its shadows in one large map, six views per
 // lamp, drawn when the scene opens. The graphics card lights each point with the nearest dozen.
 import * as T from 'three';
+import { quality } from './quality.ts';
 
 export interface Lamp {
   at: T.Vector3;
@@ -26,7 +27,7 @@ export const near = 12;
 // 42 lamps of six views fill a map of 16 by 16 tiles
 export const most = 42;
 const side = 16,
-  tile = 512,
+  tile = quality.lampTile,
   zNear = 0.16,
   zFar = 40,
   spread = 1.02;
@@ -148,10 +149,14 @@ export class Lamps {
     scene.overrideMaterial = was.over;
     gl.setRenderTarget(was.to);
   }
-  // Every lamp once
-  cast(gl: T.WebGLRenderer, scene: T.Scene) {
+  // Bound the amount of shadow work submitted in a single browser task.
+  async cast(gl: T.WebGLRenderer, scene: T.Scene, progress: (fraction: number) => Promise<void>) {
     this.place();
-    for (const l of this.all) if (l.tile >= 0) for (let f = 0; f < 6; ++f) this.face(gl, scene, l, f);
+    const lamps = this.all.filter(l => l.tile >= 0);
+    for (const [i, lamp] of lamps.entries()) {
+      for (let f = 0; f < 6; ++f) this.face(gl, scene, lamp, f);
+      if ((i + 1) % 4 === 0 || i + 1 === lamps.length) await progress((i + 1) / lamps.length);
+    }
   }
   // Lamps on boats swing, so their views are renewed one by one
   renew(gl: T.WebGLRenderer, scene: T.Scene, eye: T.Vector3, cut = false) {
@@ -227,13 +232,15 @@ float lampSeen(vec3 d,float id,float turn){
   q=q/(m*${spread.toFixed(3)})*.5+.5;
   float z=${((zFar + zNear) / (zFar - zNear)).toFixed(7)}-${((2 * zFar * zNear) / (zFar - zNear)).toFixed(7)}/m;z=min(.99997,z*.5+.5);
   float i=id*6.+f;vec2 t=vec2(mod(i,${side}.),floor(i/${side}.));float s=0.;
+  // Stay at least half a texel inside this face during bilinear filtering.
+  const float inset=max(.0015,.5/${tile}.);
   #ifdef WATER_GLINT
   // The moving surface already spreads each highlight over many pixels.
-  return texture(uLampMap,vec3((t+clamp(q,.0015,.9985))/${side}.,z));
+  return texture(uLampMap,vec3((t+clamp(q,inset,1.-inset))/${side}.,z));
   #else
-  float r=(1.3+m*.22)/${tile}.;
+  float r=(1.3+m*.22)/512.;
   for(int k=0;k<5;k++){float b=turn*6.2832+float(k)*2.39996,w=sqrt((float(k)+.5)/5.)*r;
-    s+=texture(uLampMap,vec3((t+clamp(q+vec2(cos(b),sin(b))*w,.0015,.9985))/${side}.,z));}
+    s+=texture(uLampMap,vec3((t+clamp(q+vec2(cos(b),sin(b))*w,inset,1.-inset))/${side}.,z));}
   return s*.2;
   #endif
 }`;

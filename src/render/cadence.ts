@@ -1,5 +1,7 @@
+import { quality } from './quality.ts';
+
 export const resolutions = {
-  auto: { label: 'Automatic · target 30 fps', scale: 1, edge: 0 },
+  auto: { label: 'Automatic · target 30 fps', scale: quality.startScale, edge: 0 },
   low: { label: '70% preview', scale: .7, edge: 0 },
   medium: { label: '85% preview', scale: .85, edge: 0 },
   full: { label: 'Full preview', scale: 1, edge: 0 },
@@ -15,7 +17,7 @@ export function previewSize(w: number, h: number, density: number, mode: Resolut
   const { edge } = resolutions[mode];
   const k = edge
     ? Math.min(edge / Math.max(w, h), Math.sqrt(edge * edge * 9 / 16 / (w * h)))
-    : Math.min(density, 2, Math.sqrt(2_900_000 / (w * h)));
+    : Math.min(density, 2, Math.sqrt(quality.previewPixels / (w * h)));
   return [Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))] as const;
 }
 
@@ -23,7 +25,7 @@ export function previewSize(w: number, h: number, density: number, mode: Resolut
 // frames on Metal, or be absent altogether. Neither tells us the playback rate.
 export class Cadence {
   fps = 0;
-  scale = 1;
+  scale = resolutions.auto.scale;
   private frames = 0;
   private elapsed = 0;
   private fast = 0;

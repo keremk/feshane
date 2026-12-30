@@ -5,6 +5,96 @@ import { Cadence, previewSize } from '../src/render/cadence.ts';
 import { seesPlane } from '../src/render/mirror.ts';
 import { frameAt, takes, totalFrames } from '../src/sequence.ts';
 import { finishBatch } from '../src/render/exposure.ts';
+import { qualityFor } from '../src/render/quality.ts';
+import { Lamps } from '../src/render/lamps.ts';
+import { Walk } from '../src/render/walk.ts';
+
+test('walking and looking have independent fingers and a cancelled drag stops movement', t => {
+  const win = new EventTarget();
+  const originals = { document: globalThis.document, addEventListener: globalThis.addEventListener };
+  globalThis.document = new EventTarget();
+  globalThis.addEventListener = win.addEventListener.bind(win);
+  t.after(() => {
+    for (const [k, v] of Object.entries(originals)) {
+      if (v === undefined) delete globalThis[k];
+      else globalThis[k] = v;
+    }
+  });
+  const canvas = Object.assign(new EventTarget(), { setPointerCapture() {}, focus() {} });
+  const pad = Object.assign(new EventTarget(), {
+    setPointerCapture() {},
+    classList: { add() {}, remove() {} },
+    getBoundingClientRect: () => ({ left: 0, top: 0, width: 110, height: 110 }),
+    querySelector: () => ({ offsetWidth: 46, style: {} }),
+  });
+  const walk = new Walk(new T.PerspectiveCamera(), canvas, () => 0);
+  walk.bindStick(pad);
+  const finger = (target, type, pointerId, clientX, clientY) =>
+    target.dispatchEvent(Object.assign(new Event(type), { pointerId, clientX, clientY }));
+  finger(pad, 'pointerdown', 1, 55, 55);
+  walk.tick(.05);
+  assert.equal(walk.at.z, 20);
+  finger(pad, 'pointermove', 1, 55, 0);
+  finger(canvas, 'pointerdown', 2, 300, 200);
+  finger(canvas, 'pointermove', 2, 305, 200);
+  walk.tick(.05);
+  assert.ok(walk.at.z < 20 && walk.yaw < 0);
+  const yaw = walk.yaw;
+  finger(pad, 'pointerup', 1);
+  finger(canvas, 'pointermove', 2, 310, 200);
+  assert.ok(walk.yaw < yaw);
+  finger(pad, 'pointerdown', 3, 110, 55);
+  finger(canvas, 'pointerup', 2);
+  walk.tick(.05);
+  assert.ok(walk.at.x > 0);
+  finger(pad, 'pointercancel', 3);
+  for (let i = 0; i < 40; ++i) walk.tick(.05);
+  const settled = walk.at.clone();
+  walk.tick(.05);
+  assert.ok(walk.at.distanceTo(settled) < 1e-6);
+});
+
+test('mobile budgets apply before the first frame across browsers and desktop-mode iPads', () => {
+  const mac = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)';
+  const desktop = qualityFor(mac + ' Chrome/135.0 Safari/537.36', 0);
+  assert.equal(qualityFor(mac + ' Version/18.0 Safari/605.1.15', 0).mobile, false);
+  assert.equal(desktop.surface, 4096);
+  assert.equal(desktop.lampTile, 512);
+  assert.equal(desktop.startScale, 1);
+  for (const [ua, touch] of [
+    ['(iPhone; CPU iPhone OS 18_0) Mobile Safari', 5],
+    ['(iPhone; CPU iPhone OS 18_0) CriOS/135.0 Mobile', 5],
+    ['(iPad; CPU OS 18_0)', 0], [mac, 5], ['(Linux; Android 15) Chrome/135.0', 5],
+  ]) {
+    const q = qualityFor(ua, touch);
+    assert.ok(q.mobile);
+    assert.ok(q.surface <= 512 && q.lampTile * 16 <= 2048);
+    assert.ok(q.key <= 2048 && q.roof <= 1024 && q.headlights <= 1024);
+    assert.ok(q.previewPixels * q.startScale ** 2 <= 360000);
+  }
+});
+
+test('lighting yields between batches and finishes every face of every local lamp', async () => {
+  const lamps = new Lamps();
+  for (let i = 0; i < 9; ++i) lamps.add([i, 1, 0]);
+  lamps.add([500, 1, 0]); // Beyond the atlas.
+  let faces = 0, target = null;
+  const scene = new T.Scene();
+  const renderer = {
+    getRenderTarget: () => target,
+    setRenderTarget: value => { target = value; },
+    clear() {},
+    render() { ++faces; },
+  };
+  const checkpoints = [];
+  await lamps.cast(renderer, scene, async fraction => {
+    await Promise.resolve();
+    assert.equal(target, null);
+    assert.equal(scene.overrideMaterial, null);
+    checkpoints.push([faces, fraction]);
+  });
+  assert.deepEqual(checkpoints, [[24, 4 / 9], [48, 8 / 9], [54, 1]]);
+});
 
 test('the preview tolerates short dips and camera cuts, then recovers detail', () => {
   const meter = new Cadence();

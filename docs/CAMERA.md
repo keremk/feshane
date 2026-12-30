@@ -15,6 +15,11 @@ The 22 individual camera positions are also available under **Shots**.
 The October dates are lighting choices. See [Evidence and staging](SOURCES.md)
 for the historical references and the choices made for the film.
 
+On phones and tablets, drag **Move** at the lower left to walk. Push up
+to move forward, down to back up, or sideways to sidestep. Drag the scene
+with your other thumb to turn as you move. Release the circle to stop.
+Tap the scene to close an open panel and bring the circle back.
+
 ## Local review files
 
 The `renders/` folder stays outside Git. This workspace has the following
@@ -155,11 +160,17 @@ benefit from a larger render because the browser scales it down to fit.
 These settings leave 4K stills and exported sequences unchanged.
 
 Choose **Automatic** if movement slows down. This is the default on each
-page load. It starts at full preview resolution, leaves brief dips alone,
-reduces the size if playback stays below 27 fps and restores detail after
-sustained playback above 35 fps. The range is 60–100% of a preview capped
-at about 2.9 million pixels. **Full preview**, **85% preview** and **70%
-preview** lock the scale relative to that same limit.
+page load. It leaves brief dips alone, reduces the size if playback stays
+below 27 fps and restores detail after sustained playback above 35 fps.
+The range is 60–100% of the preview limit. **Full preview**, **85% preview**
+and **70% preview** lock the scale relative to that same limit.
+
+On desktop, Automatic starts at full preview resolution with a limit of
+2.9 million pixels. Phones and tablets start at 70% of a 720,000-pixel
+preview and use smaller surface and shadow textures to reduce memory use.
+The first move to the water or dawn skyline can briefly pause on mobile
+while the browser prepares that view. Fixed resolutions and 4K stills can
+still use substantial memory.
 
 To repeat the camera test in a visible development tab, run
 
