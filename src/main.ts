@@ -1,6 +1,6 @@
 import * as T from 'three';
 import { Film } from './render/film.ts';
-import { Cadence } from './render/cadence.ts';
+import { Cadence, previewSize, resolutions, type Resolution } from './render/cadence.ts';
 import { castNorth, north } from './render/northlight.ts';
 import { casts, Lamps } from './render/lamps.ts';
 import { countLamps, dropScans, layGround, loadScans, openWorkshop, shared } from './render/materials.ts';
@@ -148,15 +148,13 @@ export function apply() {
 
 // Resize only on a real change. Even assigning a canvas its current dimensions
 // resets its backing store on some browsers.
-const cap = 2900000;
+let resolution: Resolution = 'auto';
 const output = new T.Vector2();
 function fit() {
   const w = canvas.clientWidth || innerWidth,
-    h = canvas.clientHeight || innerHeight,
-    ratio = Math.min(devicePixelRatio, 2),
-    k = Math.min(1, Math.sqrt(cap / (w * h * ratio * ratio))) * ratio;
+    h = canvas.clientHeight || innerHeight;
   const capture = import.meta.env.DEV && hold.output;
-  const W = capture ? capture[0] : Math.round(w * k), H = capture ? capture[1] : Math.round(h * k);
+  const [W, H] = capture || previewSize(w, h, devicePixelRatio, resolution);
   if (W !== output.x || H !== output.y) {
     gl.setSize(W, H, false);
     output.set(W, H);
@@ -550,10 +548,12 @@ async function open() {
     playing: () => !!rehearsal,
     pullFocus: (x, y) => film.pullFocus(camera, x, y),
     playback: () => cadence.fps,
-    resolution: (scale) => {
-      hold.on = scale > 0;
-      if (hold.on) cadence.scale = scale;
+    resolution: (mode) => {
+      resolution = mode;
+      hold.on = mode !== 'auto';
+      cadence.scale = resolutions[mode].scale;
       cadence.reset();
+      fit();
     },
   });
   ready = true;

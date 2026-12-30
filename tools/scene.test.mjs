@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as T from 'three';
-import { Cadence } from '../src/render/cadence.ts';
+import { Cadence, previewSize } from '../src/render/cadence.ts';
 import { seesPlane } from '../src/render/mirror.ts';
 import { frameAt, takes, totalFrames } from '../src/sequence.ts';
 import { finishBatch } from '../src/render/exposure.ts';
@@ -26,6 +26,21 @@ test('the preview tolerates short dips and camera cuts, then recovers detail', (
   play(1400, 60);
   assert.equal(meter.scale, 1);
   assert.ok(Math.abs(meter.fps - 60) < .001);
+});
+
+test('fixed formats exceed the preview cap and keep the window framing', () => {
+  assert.deepEqual(previewSize(1280, 720, 1, 'hd'), [1920, 1080]);
+  assert.deepEqual(previewSize(1280, 720, 2, 'qhd'), [2560, 1440]);
+  assert.deepEqual(previewSize(1920, 1080, 1, 'uhd'), [3840, 2160]);
+  assert.deepEqual(previewSize(720, 1280, 3, 'uhd'), [2160, 3840]);
+  assert.deepEqual(previewSize(2560, 1080, 1, 'uhd'), [3840, 1620]);
+  assert.deepEqual(previewSize(1024, 1024, 2, 'uhd'), [2880, 2880]);
+});
+
+test('automatic and standard previews retain the original density and pixel limits', () => {
+  assert.deepEqual(previewSize(640, 360, 3, 'full'), [1280, 720]);
+  assert.deepEqual(previewSize(1920, 1080, 1, 'auto'), [1920, 1080]);
+  assert.deepEqual(previewSize(1920, 1080, 2, 'auto'), [2271, 1277]);
 });
 
 test('manual resolution stays locked even when the frame rate changes', () => {

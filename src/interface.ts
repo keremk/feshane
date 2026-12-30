@@ -1,5 +1,6 @@
 // The panel over the picture. All of it can be hidden with H.
 import type { Film } from './render/film.ts';
+import { resolutions, type Resolution } from './render/cadence.ts';
 import type { Walk } from './render/walk.ts';
 import type { State } from './main.ts';
 import type { Sound } from './sound.ts';
@@ -22,7 +23,7 @@ interface Desk {
   still(wide: number): Promise<void>;
   pullFocus(x: number, y: number): void;
   playback(): number;
-  resolution(scale: number): void;
+  resolution(mode: Resolution): void;
 }
 const moods: [Mood, string][] = [['record', 'Reconstructed for the date'], ['dry', 'Clear and dry'], ['mist', 'Mist on the water'], ['drizzle', 'Light rain'], ['storm', 'Storm']];
 // Every preset must have a matching option, including the in-between
@@ -60,6 +61,10 @@ export function interfaceOf(d: Desk) {
       <p id="facts"></p>
     </section>
     <section class="sheet left" id="camera" aria-label="Camera" hidden>
+      <label><span>Live resolution <output id="speed"></output></span>
+        <select id="resolution">${Object.entries(resolutions).map(([id, preset]) => `<option value="${id}">${preset.label}</option>`).join('')}</select>
+      </label>
+      <p class="hint">Try 1440p or 4K for more detail. Choose Automatic if movement feels slow.</p>
       <div class="optics">
         <label><span>Lens on Super 35</span><select id="lens">${lenses.map((l) => `<option value="${l}">${l} mm</option>`).join('')}</select></label>
         <label><span>Aperture</span><select id="aperture"><option value="0">Deep focus</option>${apertures.map((n) => `<option value="${n}">f/${n}</option>`).join('')}</select></label>
@@ -69,7 +74,6 @@ export function interfaceOf(d: Desk) {
       <label><span>Exposure <output id="o-stops"></output></span><input type="range" id="stops" min="-2" max="3" step="0.1"></label>
       <label><span>Colour, cool to warm <output id="o-warmth"></output></span><input type="range" id="warmth" min="-2" max="2" step="0.1"></label>
       <label><span>Grain <output id="o-grain"></output></span><input type="range" id="grain" min="0" max="2" step="0.1"></label>
-      <label><span>Live view <output id="speed"></output></span><select id="resolution"><option value="0">Automatic · target 30 fps</option><option value="1">Full preview resolution</option><option value="0.85">85% resolution</option><option value="0.7">70% resolution</option></select></label>
       <div class="row"><button id="bars" aria-pressed="false">2.39 frame</button><button id="crane" aria-pressed="false">Crane</button></div>
       <div class="row"><button id="still">Save 4K still</button><button id="dock">Move panel right</button></div>
       <p id="said" role="status">Stills always use full resolution and hide the panel.</p>
@@ -129,7 +133,10 @@ export function interfaceOf(d: Desk) {
     film.cut();
     say();
   });
-  $('resolution').addEventListener('change', () => d.resolution(Number($('resolution').value)));
+  $('resolution').addEventListener('change', () => {
+    d.resolution($('resolution').value as Resolution);
+    say();
+  });
   canvas.addEventListener('click', (e) => {
     if (!e.shiftKey || document.pointerLockElement) return;
     const box = canvas.getBoundingClientRect();

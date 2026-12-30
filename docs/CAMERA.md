@@ -146,13 +146,20 @@ focus pulls live in [sequence.ts](../src/sequence.ts).
 
 ## Preview performance
 
-**Camera → Live view** shows the internal size and measured frame rate.
-Automatic starts at full preview resolution. It leaves brief dips alone,
+**Camera → Live resolution** shows the current render size and measured
+frame rate. Choose **1440p** or **4K** for extra detail on a faster graphics
+card. **1080p** gives a smaller fixed image. At 16∶9 these render at
+2560 × 1440, 3840 × 2160 and 1920 × 1080 respectively. Other windows keep
+their shape within the selected pixel budget. A smaller screen can still
+benefit from a larger render because the browser scales it down to fit.
+These settings leave 4K stills and exported sequences unchanged.
+
+Choose **Automatic** if movement slows down. This is the default on each
+page load. It starts at full preview resolution, leaves brief dips alone,
 reduces the size if playback stays below 27 fps and restores detail after
-sustained playback above 35 fps. The range is 60–100%. The live canvas
-uses at most about 2.9 million pixels, including on high-density screens.
-For a fixed comparison, select full, 85% or 70%. These controls affect
-only the preview.
+sustained playback above 35 fps. The range is 60–100% of a preview capped
+at about 2.9 million pixels. **Full preview**, **85% preview** and **70%
+preview** lock the scale relative to that same limit.
 
 To repeat the camera test in a visible development tab, run
 
